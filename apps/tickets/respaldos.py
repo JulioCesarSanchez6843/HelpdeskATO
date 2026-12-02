@@ -13,6 +13,12 @@ from pathlib import Path
 
 PREFIJO = "helpdesk"
 PATRON = re.compile(rf"^{PREFIJO}_(\d{{4}})(\d{{2}})(\d{{2}})_(\d{{6}})\.zip$")
+TIPOS = {
+    "diarios": "Diario",
+    "semanales": "Semanal",
+    "mensuales": "Mensual",
+    "manuales": "Manual",
+}
 
 
 class ErrorRespaldo(Exception):
@@ -69,8 +75,8 @@ def _correr(comando, entorno):
     return resultado
 
 
-def crear_respaldo(bd, media_root, destino, pg_bin="", env_path=None, log=print, origen="manual"):
-    destino = Path(destino)
+def crear_respaldo(bd, media_root, destino, pg_bin="", env_path=None, log=print, origen="manual", tipo="manuales"):
+    destino = Path(destino) / tipo
     destino.mkdir(parents=True, exist_ok=True)
     media_root = Path(media_root)
     sello = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -94,6 +100,7 @@ def crear_respaldo(bd, media_root, destino, pg_bin="", env_path=None, log=print,
             "creado": datetime.now().isoformat(timespec="seconds"),
             "base_de_datos": bd["NAME"],
             "origen": origen,
+            "tipo": tipo,
             "dump_bytes": dump.stat().st_size,
             "dump_sha256": _sha256(dump),
             "archivos_media": 0,
@@ -131,54 +138,134 @@ def crear_respaldo(bd, media_root, destino, pg_bin="", env_path=None, log=print,
     return final
 
 
-def listar(destino):
-    destino = Path(destino)
-    if not destino.is_dir():
+def listar(carpeta):
+    carpeta = Path(carpeta)
+    if not carpeta.is_dir():
         return []
     salida = []
-    for archivo in destino.iterdir():
+    for archivo in carpeta.iterdir():
         m = PATRON.match(archivo.name)
-        if m:
+        if m and archivo.is_file():
             fecha = datetime.strptime("".join(m.groups()), "%Y%m%d%H%M%S")
             salida.append((fecha, archivo))
     return sorted(salida, reverse=True)
 
 
-def hay_respaldo_de_hoy(destino):
+def mover_legados(destino):
+    destino = Path(destino)
+    for _, ruta in listar(destino):
+        origen = leer_origen(ruta)
+        tipo = {"automatico": "diarios"}.get(origen, "manuales")
+        carpeta = destino / tipo
+        carpeta.mkdir(parents=True, exist_ok=True)
+        nuevo = carpeta / ruta.name
+        if not nuevo.exists():
+            try:
+                shutil.move(str(ruta), str(nuevo))
+            except OSError:
+                pass
+
+
+def listar_todos(destino):
+    destino = Path(destino)
+    mover_legados(destino)
+    salida = []
+    for tipo in TIPOS:
+        for fecha, ruta in listar(destino / tipo):
+            salida.append((tipo, fecha, ruta))
+    return sorted(salida, key=lambda x: x[1], reverse=True)
+
+
+def tipo_pendiente(destino, ahora=None):
+    ahora = ahora or datetime.now()
+    hoy = ahora.date()
+    destino = Path(destino)
+    mover_legados(destino)
+    mensuales = [f.date() for f, _ in listar(destino / "mensuales")]
+    semanales = [f.date() for f, _ in listar(destino / "semanales")]
+    diarios = [f.date() for f, _ in listar(destino / "diarios")]
+    if any(d == hoy for d in mensuales + semanales + diarios):
+        return None
+    if not any((d.year, d.month) == (hoy.year, hoy.month) for d in mensuales):
+        return "mensuales"
+    lunes = hoy - timedelta(days=hoy.weekday())
+    if not any(d >= lunes for d in mensuales + semanales):
+        return "semanales"
+    return "diarios"
+
+def tipos_pendientes(destino, ahora=None):
+    ahora = ahora or datetime.now()
+    hoy = ahora.date()
+    destino = Path(destino)
+    mover_legados(destino)
+    mensuales = [f.date() for f, _ in listar(destino / "mensuales")]
+    semanales = [f.date() for f, _ in listar(destino / "semanales")]
+    diarios = [f.date() for f, _ in listar(destino / "diarios")]
+    pendientes = []
+    if not any((d.year, d.month) == (hoy.year, hoy.month) for d in mensuales):
+        pendientes.append("mensuales")
+    lunes = hoy - timedelta(days=hoy.weekday())
+    if not any(d >= lunes for d in semanales):
+        pendientes.append("semanales")
+    if not any(d == hoy for d in diarios):
+        pendientes.append("diarios")
+    return pendientes
+
+
+def duplicar(archivo, destino, tipo):
+    carpeta = Path(destino) / tipo
+    carpeta.mkdir(parents=True, exist_ok=True)
+    nuevo = carpeta / archivo.name
+    if not nuevo.exists():
+        temporal = carpeta / (archivo.name + ".parcial")
+        shutil.copy2(archivo, temporal)
+        temporal.replace(nuevo)
+    return nuevo
+
+def _restar_meses(fecha, meses):
+    total = fecha.year * 12 + fecha.month - 1 - meses
+    anio, mes = divmod(total, 12)
+    return date(anio, mes + 1, min(fecha.day, 28))
+
+
+def rotar(destino, diarios=7, semanales=4, mensuales=3, manuales=10, seguridad=3, log=print):
+    destino = Path(destino)
     hoy = date.today()
-    return any(f.date() == hoy for f, _ in listar(destino))
-
-
-def rotar(destino, diarios=7, semanales=4, mensuales=6, log=print):
-    respaldos = listar(destino)
-    if not respaldos:
-        return []
-    hoy = date.today()
-    conservar = {respaldos[0][1]}
-    limite_diario = hoy - timedelta(days=diarios)
-    limite_semanal = hoy - timedelta(weeks=semanales)
-    limite_mensual = hoy - timedelta(days=31 * mensuales)
-
-    por_semana, por_mes = {}, {}
-    for fecha, ruta in sorted(respaldos):
-        if fecha.date() > limite_diario:
-            conservar.add(ruta)
-        por_semana.setdefault(fecha.isocalendar()[:2], (fecha, ruta))
-        por_mes.setdefault((fecha.year, fecha.month), (fecha, ruta))
-    for fecha, ruta in por_semana.values():
-        if fecha.date() > limite_semanal:
-            conservar.add(ruta)
-    for fecha, ruta in por_mes.values():
-        if fecha.date() > limite_mensual:
-            conservar.add(ruta)
-
+    reglas = (
+        ("diarios", hoy - timedelta(days=diarios)),
+        ("semanales", hoy - timedelta(weeks=semanales)),
+        ("mensuales", _restar_meses(hoy, mensuales)),
+    )
     borrados = []
-    for _, ruta in respaldos:
-        if ruta not in conservar:
+    for tipo, limite in reglas:
+        carpeta = destino / tipo
+        archivos = listar(carpeta)
+        for fecha, ruta in archivos[1:]:
+            if fecha.date() <= limite:
+                ruta.unlink()
+                borrados.append(ruta)
+                log(f"Respaldo viejo eliminado: {tipo}/{ruta.name}")
+    for tipo, maximo in (("manuales", manuales), ("seguridad", seguridad)):
+        for _, ruta in listar(destino / tipo)[max(maximo, 1):]:
             ruta.unlink()
             borrados.append(ruta)
-            log(f"Respaldo viejo eliminado: {ruta.name}")
+            log(f"Respaldo viejo eliminado: {tipo}/{ruta.name}")
     return borrados
+
+def sincronizar_copia(destino, copia, log=print):
+    destino = Path(destino)
+    copia = Path(copia)
+    for tipo in ("diarios", "semanales", "mensuales"):
+        for _, ruta in listar(destino / tipo):
+            carpeta = copia / tipo
+            carpeta.mkdir(parents=True, exist_ok=True)
+            nuevo = carpeta / ruta.name
+            if nuevo.exists():
+                continue
+            temporal = carpeta / (ruta.name + ".parcial")
+            shutil.copy2(ruta, temporal)
+            temporal.replace(nuevo)
+            log(f"Copia pendiente guardada: {tipo}/{ruta.name}")
 
 def leer_origen(ruta):
     try:
@@ -188,13 +275,14 @@ def leer_origen(ruta):
     except (zipfile.BadZipFile, KeyError, ValueError, OSError):
         return "desconocido"
 
-def copiar_a_carpeta(archivo, carpeta, log=print, **rotacion):
+def copiar_a_carpeta(archivo, carpeta, tipo, log=print, **rotacion):
     carpeta = Path(carpeta)
-    carpeta.mkdir(parents=True, exist_ok=True)
-    temporal = carpeta / (archivo.name + ".parcial")
+    sub = carpeta / tipo
+    sub.mkdir(parents=True, exist_ok=True)
+    temporal = sub / (archivo.name + ".parcial")
     shutil.copy2(archivo, temporal)
-    temporal.replace(carpeta / archivo.name)
-    log(f"Copia guardada en {carpeta}")
+    temporal.replace(sub / archivo.name)
+    log(f"Copia guardada en {sub}")
     rotar(carpeta, log=log, **rotacion)
 
 def restaurar(archivo_zip, bd, media_root, pg_bin="", solo_bd=False, solo_media=False, log=print):
@@ -254,7 +342,8 @@ def validar_zip(ruta):
 
 
 def guardar_subido(archivo_subido, destino, max_bytes=None):
-    destino = Path(destino)
+    raiz = Path(destino)
+    destino = raiz / "manuales"
     destino.mkdir(parents=True, exist_ok=True)
     if max_bytes and archivo_subido.size > max_bytes:
         raise ErrorRespaldo(f"El archivo pesa más del máximo permitido ({max_bytes // 1024 // 1024} MB).")
@@ -267,7 +356,7 @@ def guardar_subido(archivo_subido, destino, max_bytes=None):
                 f.write(bloque)
         manifiesto, fecha = validar_zip(temporal)
         final = destino / f"{PREFIJO}_{fecha:%Y%m%d_%H%M%S}.zip"
-        if final.exists():
+        if any(r.name == final.name for _, _, r in listar_todos(raiz)):
             raise ErrorRespaldo(f"Ya existe en el servidor un respaldo con esa fecha ({final.name}).")
         temporal.replace(final)
         return final, manifiesto

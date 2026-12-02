@@ -1,5 +1,48 @@
 {% extends "base.html" %}
+{% block mensajes %}{% endblock %}
 {% block content %}
+<div class="toast-container position-fixed top-0 end-0 p-3" style="z-index: 1090;">
+    {% for message in messages %}
+    {% if message.level_tag != "error" %}
+    <div class="toast toast-respaldo border-0 text-bg-{% if message.level_tag == 'success' %}success{% elif message.level_tag == 'warning' %}warning{% else %}primary{% endif %}" role="alert" aria-live="assertive" aria-atomic="true">
+        <div class="d-flex">
+            <div class="toast-body">
+                <i class="bi {% if message.level_tag == 'success' %}bi-check-circle-fill{% else %}bi-info-circle-fill{% endif %} me-2"></i>{{ message }}
+            </div>
+            <button type="button" class="btn-close me-2 m-auto" data-bs-dismiss="toast" aria-label="Cerrar"></button>
+        </div>
+    </div>
+    {% endif %}
+    {% endfor %}
+</div>
+
+<div class="modal fade" id="modalError" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title text-danger"><i class="bi bi-exclamation-octagon-fill me-2"></i>Ocurrió un problema</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body">
+                {% for message in messages %}{% if message.level_tag == "error" %}<p class="mb-2">{{ message }}</p>{% endif %}{% endfor %}
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Entendido</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="modalProgreso" data-bs-backdrop="static" data-bs-keyboard="false" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content text-center p-4">
+            <div class="spinner-border text-primary mx-auto mb-3" role="status"></div>
+            <h5 class="mb-1">Creando respaldo...</h5>
+            <p class="text-muted small mb-0">Puede tardar varios minutos. No cierres ni recargues la página.</p>
+        </div>
+    </div>
+</div>
+
 <style>
     .zona-subida {
         border: 2px dashed rgba(var(--tollocan-rgb), .45);
@@ -23,6 +66,62 @@
         font-size: 2.6rem;
         color: var(--tollocan-rojo);
     }
+    .tarjeta-resumen {
+        transition: transform .12s, box-shadow .12s;
+    }
+    a:hover > .tarjeta-resumen {
+        transform: translateY(-2px);
+    }
+    .tarjeta-activa {
+        outline: 2px solid var(--tollocan-rojo);
+    }
+    .reloj-respaldo {
+        font-size: 1.3rem;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+        line-height: 1.4;
+    }
+    .reloj-respaldo small {
+        font-size: .75rem;
+        font-weight: 400;
+        color: #6c757d;
+    }
+    .estado-reloj {
+        display: inline-flex;
+        align-items: center;
+        gap: .4rem;
+        font-size: .72rem;
+        font-weight: 600;
+        color: #198754;
+    }
+    .estado-reloj.atencion {
+        color: #b58105;
+    }
+    .estado-reloj.alerta {
+        color: #dc3545;
+    }
+    .punto-reloj {
+        position: relative;
+        width: .55rem;
+        height: .55rem;
+        border-radius: 50%;
+        background: currentColor;
+    }
+    .punto-reloj::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        border-radius: 50%;
+        background: currentColor;
+        animation: pulso-reloj 2s ease-out infinite;
+    }
+    @keyframes pulso-reloj {
+        0% { transform: scale(1); opacity: .6; }
+        100% { transform: scale(2.6); opacity: 0; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+        .punto-reloj::after { animation: none; }
+    }
 </style>
 
 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
@@ -34,16 +133,60 @@
         <button type="button" class="btn btn-outline-primary" data-bs-toggle="modal" data-bs-target="#modalSubir">
             <i class="bi bi-cloud-upload me-1"></i>Subir respaldo
         </button>
-        <form method="post" action="{% url 'crear_respaldo' %}">
+        <form method="post" action="{% url 'crear_respaldo' %}" id="formCrear">
             {% csrf_token %}
-            <button type="submit" class="btn btn-primary">
-                <i class="bi bi-database-add me-1"></i>Crear respaldo ahora
-            </button>
+            <div class="btn-group">
+                <button type="submit" name="accion" value="guardar" class="btn btn-primary">
+                    <i class="bi bi-database-add me-1"></i>Crear respaldo
+                </button>
+                <button type="button" class="btn btn-primary dropdown-toggle dropdown-toggle-split" data-bs-toggle="dropdown" aria-expanded="false">
+                    <span class="visually-hidden">Más opciones</span>
+                </button>
+                <ul class="dropdown-menu dropdown-menu-end">
+                    <li><button type="submit" name="accion" value="guardar" class="dropdown-item"><i class="bi bi-hdd me-2"></i>Crear y guardar en el servidor</button></li>
+                    <li><button type="submit" name="accion" value="descargar" class="dropdown-item"><i class="bi bi-download me-2"></i>Crear y descargar a mi equipo</button></li>
+                </ul>
+            </div>
         </form>
     </div>
 </div>
 
+<div class="row g-3 mb-3">
+    <div class="col-6 col-lg">
+        <div class="card shadow-sm h-100 tarjeta-resumen">
+            <div class="card-body">
+                <div class="d-flex justify-content-between align-items-center">
+                    <span class="text-muted small">Último respaldo</span>
+                    {% if ultimo %}<span class="estado-reloj" id="estadoReloj"><span class="punto-reloj"></span><span id="textoEstado">Al día</span></span>{% endif %}
+                </div>
+                {% if ultimo %}
+                <div class="reloj-respaldo" id="relojRespaldo" data-ultimo="{{ ultimo_ts }}" data-ahora="{{ ahora_ts }}">--</div>
+                <div class="text-muted small">{{ ultimo|date:"d/m/Y H:i" }}</div>
+                {% else %}
+                <div class="fw-semibold">Ninguno todavía</div>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+    {% for t in tarjetas %}
+    <div class="col-6 col-lg">
+        <a href="{% if t.clave == tipo_sel %}?{% else %}?tipo={{ t.clave }}{% endif %}" class="text-decoration-none">
+            <div class="card shadow-sm h-100 tarjeta-resumen {% if t.clave == tipo_sel %}tarjeta-activa{% endif %}">
+                <div class="card-body">
+                    <div class="d-flex justify-content-between align-items-center">
+                        <span class="badge {{ t.color }}">{{ t.texto }}</span>
+                        <span class="fs-4 fw-semibold text-body">{{ t.cantidad }}</span>
+                    </div>
+                    <div class="text-muted small mt-2">{{ t.tamano }} · {{ t.retencion }}</div>
+                </div>
+            </div>
+        </a>
+    </div>
+    {% endfor %}
+</div>
+
 <form method="get" class="buscador">
+    <input type="hidden" name="tipo" value="{{ tipo_sel }}">
     <div class="buscador-fila">
         <div class="buscador-campo">
             <i class="bi bi-search"></i>
@@ -65,15 +208,6 @@
     <div id="panelFiltros" class="collapse {% if panel_activo %}show{% endif %}">
         <div class="buscador-panel">
             <div>
-                <label>Origen</label>
-                <select name="origen" class="form-select {% if origen_sel %}activo{% endif %}" onchange="this.form.submit()">
-                    <option value="">Todos</option>
-                    <option value="manual" {% if origen_sel == "manual" %}selected{% endif %}>Manual</option>
-                    <option value="automatico" {% if origen_sel == "automatico" %}selected{% endif %}>Automático</option>
-                    <option value="seguridad" {% if origen_sel == "seguridad" %}selected{% endif %}>Previo a restaurar</option>
-                </select>
-            </div>
-            <div>
                 <label>Ordenar por</label>
                 <select name="orden" class="form-select {% if orden != 'nuevos' %}activo{% endif %}" onchange="this.form.submit()">
                     <option value="nuevos" {% if orden == "nuevos" %}selected{% endif %}>Más nuevos</option>
@@ -93,8 +227,9 @@
 </form>
 
 <div class="card shadow-sm">
-    <div class="card-header bg-white">
-        {{ respaldos|length }} de {{ total }} respaldo{{ total|pluralize }}
+    <div class="card-header bg-white d-flex flex-wrap justify-content-between gap-2">
+        <span>{{ respaldos|length }} de {{ total }} respaldo{{ total|pluralize }}</span>
+        <span class="text-muted small">Ocupan {{ espacio_total }} · Libre en el disco: {{ espacio_libre }}</span>
     </div>
     {% if respaldos %}
     <div class="table-responsive">
@@ -103,7 +238,7 @@
                 <tr>
                     <th>Archivo</th>
                     <th>Fecha</th>
-                    <th>Origen</th>
+                    <th>Tipo</th>
                     <th>Tamaño</th>
                     <th class="text-end">Acciones</th>
                 </tr>
@@ -112,11 +247,9 @@
                 {% for r in respaldos %}
                 <tr>
                     <td>{{ r.nombre }}</td>
-                    <td>{{ r.fecha|date:"d/m/Y H:i" }}</td>
-                    <td>
-                        <span class="badge {% if r.origen == 'manual' %}bg-primary{% elif r.origen == 'automatico' %}bg-success{% elif r.origen == 'seguridad' %}bg-warning text-dark{% else %}bg-secondary{% endif %}">{{ r.origen_texto }}</span>
-                    </td>
-                    <td>{{ r.mb }} MB</td>
+                    <td>{{ r.fecha|date:"d/m/Y H:i" }}<div class="text-muted small">hace {{ r.fecha|timesince }}</div></td>
+                    <td>{% for t in r.tipos %}<span class="badge {{ t.color }} me-1">{{ t.texto }}</span>{% endfor %}</td>
+                    <td>{{ r.tamano }}</td>
                     <td class="text-end">
                         <a href="{% url 'descargar_respaldo' r.nombre %}" class="btn btn-sm btn-outline-success">
                             <i class="bi bi-download me-1"></i>Descargar
@@ -134,7 +267,7 @@
     </div>
     {% else %}
     <div class="card-body text-center text-muted py-5">
-        {% if hay_filtros %}Ningún respaldo coincide con los filtros.{% else %}Todavía no hay respaldos. Pulsa "Crear respaldo ahora" o espera al automático de la noche.{% endif %}
+        {% if hay_filtros %}Ningún respaldo coincide con los filtros.{% else %}Todavía no hay respaldos. Pulsa "Crear respaldo" o espera al automático.{% endif %}
     </div>
     {% endif %}
 </div>
@@ -153,15 +286,17 @@
                     <dt class="col-sm-4">Copia en otra carpeta</dt>
                     <dd class="col-sm-8">{% if copia %}<code class="text-break">{{ copia }}</code>{% else %}<span class="text-muted">No configurada</span>{% endif %}</dd>
                     <dt class="col-sm-4">Respaldo automático</dt>
-                    <dd class="col-sm-8">{% if automatico %}Todos los días a partir de las {{ hora }} (requiere que <code>ejecutar_tareas</code> esté corriendo){% else %}<span class="text-muted">Desactivado</span>{% endif %}</dd>
-                    <dt class="col-sm-4">Conservación</dt>
-                    <dd class="col-sm-8">{{ diarios }} diarios, {{ semanales }} semanales y {{ mensuales }} mensuales</dd>
-                    <dt class="col-sm-4">Origen</dt>
-                    <dd class="col-sm-8 mb-0">
-                        <span class="badge bg-primary">Manual</span> creado con el botón.
-                        <span class="badge bg-success">Automático</span> creado por el servidor.
-                        <span class="badge bg-warning text-dark">Previo a restaurar</span> guardado antes de restaurar otro.
+                    <dd class="col-sm-8">{% if automatico %}Una vez al día a partir de las {{ hora }}, con la hora del servidor (requiere que <code>ejecutar_tareas</code> esté corriendo){% else %}<span class="text-muted">Desactivado</span>{% endif %}</dd>
+                    <dt class="col-sm-4">Tipos</dt>
+                    <dd class="col-sm-8">
+                        <span class="badge bg-primary">Mensual</span> el primer respaldo de cada mes.<br>
+                        <span class="badge bg-info text-dark">Semanal</span> el primer respaldo de cada semana, desde el lunes.<br>
+                        <span class="badge bg-success">Diario</span> uno cada día.<br>
+                        <span class="badge bg-secondary">Manual</span> creados con el botón o subidos.<br>
+                        <span class="text-muted">Ese mismo archivo se guarda también en las demás carpetas que toquen ese día.</span>
                     </dd>
+                    <dt class="col-sm-4">Conservación</dt>
+                    <dd class="col-sm-8 mb-0">Diarios: {{ diarios }} días. Semanales: {{ semanales }} semanas. Mensuales: {{ mensuales }} meses. Manuales: últimos {{ manuales }}. Lo más viejose borra solo para no llenar el disco.</dd>
                 </dl>
                 <p class="text-muted small mb-0 mt-3">Incluyen la base de datos y todos los archivos: manuales, fotos, adjuntos y logos.</p>
             </div>
@@ -185,6 +320,9 @@
                     <input type="file" name="archivo" id="archivoRespaldo" accept=".zip" class="d-none" required>
                 </label>
                 <div class="form-text mt-2">Se verifica que esté completo y sin alterar. Subirlo no cambia nada hasta que lo restaures.</div>
+                <div class="progress mt-3 d-none" style="height: 1.25rem;">
+                    <div class="progress-bar" id="barraSubida" style="width: 0%;">0%</div>
+                </div>
             </div>
             <div class="modal-footer">
                 <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
@@ -205,7 +343,7 @@
             <div class="modal-body">
                 <p>Vas a restaurar <strong id="nombreRestaurar"></strong>.</p>
                 <div class="alert alert-danger small">
-                    Esto <strong>reemplaza toda la base de datos actual</strong> (usuarios, tickets, catálogos) y mezcla los archivos de media. Lo creado después de la fecha de ese respaldo se perderá. Antes de empezar se guarda automáticamente un respaldo del estado actual, y al terminar tendrás que iniciar sesión de nuevo.
+                    Esto <strong>reemplaza toda la base de datos actual</strong> (usuarios, tickets, catálogos) y mezcla los archivos de media. Lo creado después de la fecha de ese respaldo se perderá y no se podrá recuperar si no tienes otro respaldo reciente. Al terminar tendrás que iniciar sesión de nuevo.
                 </div>
                 <label for="confirmacion" class="form-label">Escribe <code>RESTAURAR</code> para confirmar</label>
                 <input type="text" name="confirmacion" id="confirmacion" class="form-control" autocomplete="off" required>
@@ -250,6 +388,14 @@
         var boton = document.getElementById("btnSubir");
         var formulario = document.getElementById("formSubir");
         var ventana = document.getElementById("modalSubir");
+        var barra = document.getElementById("barraSubida");
+
+        function tamanoLegible(bytes) {
+            if (bytes >= 1024 * 1024 * 1024) {
+                return (bytes / 1024 / 1024 / 1024).toFixed(2) + " GB";
+            }
+            return (bytes / 1024 / 1024).toFixed(2) + " MB";
+        }
 
         function mostrar() {
             var archivo = entrada.files[0];
@@ -263,7 +409,7 @@
             zona.classList.add("con-archivo");
             texto.textContent = archivo.name;
             if (archivo.name.toLowerCase().endsWith(".zip")) {
-                subtexto.textContent = (archivo.size / 1024 / 1024).toFixed(2) + " MB";
+                subtexto.textContent = tamanoLegible(archivo.size);
                 boton.disabled = false;
             } else {
                 subtexto.textContent = "El archivo debe ser un .zip";
@@ -297,13 +443,102 @@
 
         ventana.addEventListener("hidden.bs.modal", function () {
             formulario.reset();
+            barra.style.width = "0%";
+            barra.textContent = "0%";
+            barra.parentElement.classList.add("d-none");
+            boton.textContent = "Subir";
             mostrar();
         });
 
-        formulario.addEventListener("submit", function () {
+        formulario.addEventListener("submit", function (e) {
+            e.preventDefault();
             boton.disabled = true;
             boton.textContent = "Subiendo...";
+            barra.parentElement.classList.remove("d-none");
+            var xhr = new XMLHttpRequest();
+            xhr.open("POST", formulario.action);
+            xhr.setRequestHeader("X-Requested-With", "XMLHttpRequest");
+            xhr.upload.onprogress = function (ev) {
+                if (!ev.lengthComputable) return;
+                var p = Math.round(ev.loaded / ev.total * 100);
+                barra.style.width = p + "%";
+                barra.textContent = p + "%";
+                if (p >= 100) subtexto.textContent = "Verificando el archivo en el servidor...";
+            };
+            xhr.onload = function () {
+                try {
+                    window.location.href = JSON.parse(xhr.responseText).url;
+                } catch (err) {
+                    window.location.reload();
+                }
+            };
+            xhr.onerror = function () {
+                boton.disabled = false;
+                boton.textContent = "Subir";
+                subtexto.textContent = "Se perdió la conexión, intenta de nuevo.";
+            };
+            xhr.send(new FormData(formulario));
         });
+    })();
+</script>
+
+<script>
+    document.addEventListener("DOMContentLoaded", function () {
+        document.querySelectorAll(".toast-respaldo").forEach(function (t) {
+            var largo = t.classList.contains("text-bg-warning");
+            new bootstrap.Toast(t, { delay: largo ? 12000 : 6000 }).show();
+        });
+
+        var error = document.getElementById("modalError");
+        if (error.querySelector(".modal-body p")) {
+            new bootstrap.Modal(error).show();
+        }
+
+        document.getElementById("formCrear").addEventListener("submit", function () {
+            new bootstrap.Modal(document.getElementById("modalProgreso")).show();
+        });
+
+        {% if descarga_url %}
+        window.location.href = "{{ descarga_url }}";
+        {% endif %}
+    });
+</script>
+
+<script>
+    (function () {
+        var reloj = document.getElementById("relojRespaldo");
+        if (!reloj) return;
+        var estado = document.getElementById("estadoReloj");
+        var texto = document.getElementById("textoEstado");
+        var ultimo = parseInt(reloj.getAttribute("data-ultimo"), 10);
+        var ahoraServidor = parseInt(reloj.getAttribute("data-ahora"), 10);
+        var cargado = Date.now();
+
+        function dos(n) {
+            return n < 10 ? "0" + n : String(n);
+        }
+
+        function pintar() {
+            var ms = Math.max(0, ahoraServidor + (Date.now() - cargado) - ultimo);
+            var total = Math.floor(ms / 1000);
+            var d = Math.floor(total / 86400);
+            var h = Math.floor((total % 86400) / 3600);
+            var m = Math.floor((total % 3600) / 60);
+            var s = total % 60;
+            var partes = [];
+            if (d > 0) partes.push(d + "d");
+            if (d > 0 || h > 0) partes.push((d > 0 ? dos(h) : h) + "h");
+            partes.push((d > 0 || h > 0 ? dos(m) : m) + "m");
+            partes.push(dos(s) + "s");
+            reloj.innerHTML = "<small>hace</small> " + partes.join(" ");
+            var horas = total / 3600;
+            estado.classList.toggle("atencion", horas >= 26 && horas < 50);
+            estado.classList.toggle("alerta", horas >= 50);
+            texto.textContent = horas < 26 ? "Al día" : (horas < 50 ? "Atrasado" : "Sin respaldo reciente");
+        }
+
+        pintar();
+        setInterval(pintar, 1000);
     })();
 </script>
 {% endblock %}

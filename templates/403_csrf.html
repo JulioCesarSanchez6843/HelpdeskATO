@@ -1,0 +1,10 @@
+{% extends "errores/base_error.html" %}
+{% load static %}
+{% block titulo %}Sesión expirada{% endblock %}
+{% block imagen %}{% static 'img/mascota/sorprendido.png' %}{% endblock %}
+{% block codigo %}403{% endblock %}
+{% block encabezado %}La página caducó{% endblock %}
+{% block mensaje %}Pasó demasiado tiempo desde que abriste el formulario o se cerró tu sesión. Vuelve a cargar la página e inténtalo otra vez.{% endblock %}
+{% block botones %}
+<a class="boton" href="/">Volver a intentar</a>
+{% endblock %}

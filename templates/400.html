@@ -1,0 +1,7 @@
+{% extends "errores/base_error.html" %}
+{% load static %}
+{% block titulo %}Solicitud no válida{% endblock %}
+{% block imagen %}{% static 'img/mascota/confundido.png' %}{% endblock %}
+{% block codigo %}400{% endblock %}
+{% block encabezado %}No entendí esa solicitud{% endblock %}
+{% block mensaje %}La solicitud llegó incompleta o con datos que no pude procesar. Regresa e inténtalo de nuevo.{% endblock %}

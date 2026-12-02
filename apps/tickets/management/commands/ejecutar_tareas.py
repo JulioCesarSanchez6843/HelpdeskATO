@@ -1,4 +1,5 @@
 import time
+from datetime import datetime
 
 from decouple import config
 from django.core.management.base import BaseCommand
@@ -68,15 +69,19 @@ class Command(BaseCommand):
         if not config("BACKUP_ACTIVO", default=True, cast=bool):
             return
         hora = config("BACKUP_HORA", default="02:00")
-        if timezone.localtime().strftime("%H:%M") < hora:
+        ahora = datetime.now()
+        if ahora.strftime("%H:%M") < hora:
             return
         opciones = respaldar.opciones_por_defecto()
-        if respaldos.hay_respaldo_de_hoy(opciones["destino"]):
+        tipos = respaldos.tipos_pendientes(opciones["destino"], ahora)
+        if not tipos:
             return
-        avisos = respaldar.ejecutar(
+        archivo, avisos = respaldar.ejecutar(
             **opciones,
             incluir_env=config("BACKUP_INCLUIR_ENV", default=False, cast=bool),
             origen="automatico",
+            tipo=tipos[0],
+            extras=tuple(tipos[1:]),
             log=lambda m: self.stdout.write(f"[{self.marca()}] {m}"),
         )
         for aviso in avisos:

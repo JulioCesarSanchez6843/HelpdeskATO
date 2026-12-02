@@ -12,14 +12,22 @@
         <button type="button" class="btn btn-success" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false">
             <i class="bi bi-file-earmark-excel me-1"></i>Descargar Excel
         </button>
-        <form method="get" action="{% url 'exportar_resueltos' %}" class="dropdown-menu dropdown-menu-end p-3 shadow" style="min-width: 280px;">
-            <label class="form-label small mb-1" for="exp_desde">Desde</label>
-            <input type="date" class="form-control form-control-sm mb-2" id="exp_desde" name="desde">
-            <label class="form-label small mb-1" for="exp_hasta">Hasta</label>
-            <input type="date" class="form-control form-control-sm mb-2" id="exp_hasta" name="hasta">
-            <button type="submit" class="btn btn-outline-success btn-sm w-100">Descargar</button>
-            <small class="text-muted d-block mt-2">Resueltos: por fecha de cierre. Las demás hojas: por fecha de creación. Sin fechas descarga todo.</small>
-        </form>
+        <div class="dropdown-menu dropdown-menu-end p-3 shadow" style="min-width: 300px;">
+            <form method="get" action="{% url 'exportar_resueltos' %}">
+                <h6 class="mb-1"><i class="bi bi-lightning-charge me-1"></i>Descarga rápida</h6>
+                <small class="text-muted d-block mb-2">Todo el reporte completo, con todos los campos y gráficas.</small>
+                <label class="form-label small mb-1" for="exp_desde">Desde</label>
+                <input type="date" class="form-control form-control-sm mb-2" id="exp_desde" name="desde">
+                <label class="form-label small mb-1" for="exp_hasta">Hasta</label>
+                <input type="date" class="form-control form-control-sm mb-2" id="exp_hasta" name="hasta">
+                <button type="submit" class="btn btn-outline-success btn-sm w-100">Descargar todo</button>
+                <small class="text-muted d-block mt-2">Resueltos: por fecha de cierre. Las demás hojas: por fecha de creación. Sin fechas descarga todo.</small>
+            </form>
+            <hr class="my-3">
+            <h6 class="mb-1"><i class="bi bi-sliders me-1"></i>Descarga avanzada</h6>
+            <small class="text-muted d-block mb-2">Tú eliges los campos, los filtros y las hojas con gráficas. Cada campo viene explicado.</small>
+            <a href="{% url 'exportar_avanzado' %}" class="btn btn-success btn-sm w-100">Personalizar descarga</a>
+        </div>
     </div>
 </div>
 

@@ -4,7 +4,6 @@ from django.core.management.base import BaseCommand, CommandError
 
 from apps.tickets import respaldos
 
-
 def opciones_por_defecto():
     return {
         "destino": config("BACKUP_DIR", default="") or str(settings.BASE_DIR / "respaldos"),
@@ -12,28 +11,36 @@ def opciones_por_defecto():
         "pg_bin": config("PG_BIN", default=""),
         "diarios": config("BACKUP_DIARIOS", default=7, cast=int),
         "semanales": config("BACKUP_SEMANALES", default=4, cast=int),
-        "mensuales": config("BACKUP_MENSUALES", default=6, cast=int),
+        "mensuales": config("BACKUP_MENSUALES", default=3, cast=int),
+        "manuales": config("BACKUP_MANUALES", default=10, cast=int),
+        "seguridad": config("BACKUP_SEGURIDAD", default=3, cast=int),
     }
 
-
-def ejecutar(destino, copia, pg_bin, diarios, semanales, mensuales,
-             incluir_env=False, origen="manual", log=print):
-    rotacion = {"diarios": diarios, "semanales": semanales, "mensuales": mensuales}
+def ejecutar(destino, copia, pg_bin, diarios, semanales, mensuales, manuales=10, seguridad=3,
+             incluir_env=False, origen="manual", tipo="manuales", extras=(), log=print):
+    rotacion = {
+        "diarios": diarios, "semanales": semanales, "mensuales": mensuales,
+        "manuales": manuales, "seguridad": seguridad,
+    }
     env_path = settings.BASE_DIR / ".env" if incluir_env else None
     archivo = respaldos.crear_respaldo(
         settings.DATABASES["default"], settings.MEDIA_ROOT, destino,
-        pg_bin=pg_bin, env_path=env_path, log=log, origen=origen,
+        pg_bin=pg_bin, env_path=env_path, log=log, origen=origen, tipo=tipo,
     )
+    for extra in extras:
+        respaldos.duplicar(archivo, destino, extra)
     respaldos.rotar(destino, log=log, **rotacion)
 
     avisos = []
     if copia:
         try:
-            respaldos.copiar_a_carpeta(archivo, copia, log=log, **rotacion)
+            for destino_tipo in (tipo, *extras):
+                respaldos.copiar_a_carpeta(archivo, copia, destino_tipo, log=log, **rotacion)
+            respaldos.sincronizar_copia(destino, copia, log=log)
+            respaldos.rotar(copia, log=log, **rotacion)
         except Exception as error:
             avisos.append(f"No se pudo copiar a {copia}: {error}")
-    return avisos
-
+    return archivo, avisos
 
 class Command(BaseCommand):
     help = "Respalda la base de datos y los archivos (manuales, fotos, adjuntos) en un .zip."
@@ -49,10 +56,12 @@ class Command(BaseCommand):
         parser.add_argument("--incluir-env", action="store_true")
 
     def handle(self, *args, **o):
+        d = opciones_por_defecto()
         try:
-            avisos = ejecutar(
+            archivo, avisos = ejecutar(
                 o["destino"], o["copia"], o["pg_bin"],
                 o["diarios"], o["semanales"], o["mensuales"],
+                manuales=d["manuales"], seguridad=d["seguridad"],
                 incluir_env=o["incluir_env"], log=self.stdout.write,
             )
         except respaldos.ErrorRespaldo as error:

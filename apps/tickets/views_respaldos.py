@@ -1,4 +1,7 @@
 import hmac
+import shutil
+from datetime import datetime
+from pathlib import Path
 from datetime import datetime
 
 from decouple import config
@@ -8,6 +11,7 @@ from django.core.management import call_command
 from django.db import connections
 from django.http import FileResponse, Http404, JsonResponse
 from django.shortcuts import redirect, render
+from django.urls import reverse
 from django.views.decorators.http import require_GET, require_POST
 
 from apps.accounts.decorators import superadmin_required
@@ -15,11 +19,31 @@ from apps.actividad.models import Evento
 
 from . import respaldos
 from .management.commands import respaldar
-ORIGENES = {
-    "manual": "Manual",
-    "automatico": "Automático",
-    "seguridad": "Previo a restaurar",
+TIPOS = respaldos.TIPOS
+NOMBRES = {
+    "diarios": "Diarios",
+    "semanales": "Semanales",
+    "mensuales": "Mensuales",
+    "manuales": "Manuales",
 }
+COLORES = {
+    "diarios": "bg-success",
+    "semanales": "bg-info text-dark",
+    "mensuales": "bg-primary",
+    "manuales": "bg-secondary",
+}
+
+
+def _tamano(cantidad):
+    if cantidad >= 1024 ** 3:
+        return f"{cantidad / 1024 ** 3:.2f} GB"
+    return f"{cantidad / 1024 ** 2:.1f} MB"
+
+
+def _volver(request):
+    if request.headers.get("x-requested-with") == "XMLHttpRequest":
+        return JsonResponse({"url": reverse("lista_respaldos")})
+    return redirect("lista_respaldos")
 
 
 def _carpeta():
@@ -27,7 +51,7 @@ def _carpeta():
 
 
 def _buscar(nombre):
-    for _, ruta in respaldos.listar(_carpeta()):
+    for _, _, ruta in respaldos.listar_todos(_carpeta()):
         if ruta.name == nombre:
             return ruta
     raise Http404
@@ -48,6 +72,7 @@ def _token_valido(request):
 @superadmin_required
 def lista_respaldos(request):
     opciones = respaldar.opciones_por_defecto()
+    Path(opciones["destino"]).mkdir(parents=True, exist_ok=True)
     q = request.GET.get("q", "").strip()
     desde = _fecha(request.GET.get("desde"))
     hasta = _fecha(request.GET.get("hasta"))
@@ -57,9 +82,9 @@ def lista_respaldos(request):
         desde, hasta = hasta, desde
     fin = hasta or desde
 
-    origen_sel = request.GET.get("origen", "")
-    if origen_sel not in ORIGENES:
-        origen_sel = ""
+    tipo_sel = request.GET.get("tipo", "")
+    if tipo_sel not in TIPOS:
+        tipo_sel = ""
 
     ordenes = {
         "nuevos": (lambda i: i["fecha"], True),
@@ -71,58 +96,142 @@ def lista_respaldos(request):
     if orden not in ordenes:
         orden = "nuevos"
 
-    todos = respaldos.listar(opciones["destino"])
-    items = []
-    for fecha, ruta in todos:
+    todos = respaldos.listar_todos(opciones["destino"])
+    distintos = {ruta.name for _, _, ruta in todos}
+    resumen = {tipo: {"cantidad": 0, "bytes": 0} for tipo in TIPOS}
+    agrupados = {}
+    for tipo, fecha, ruta in todos:
+        tamano = ruta.stat().st_size
+        resumen[tipo]["cantidad"] += 1
+        resumen[tipo]["bytes"] += tamano
+        if tipo_sel and tipo != tipo_sel:
+            continue
         if desde and not (desde <= fecha.date() <= fin):
             continue
         if q and q.lower() not in ruta.name.lower():
             continue
-        origen = respaldos.leer_origen(ruta)
-        if origen_sel and origen != origen_sel:
-            continue
+        item = agrupados.get(ruta.name)
+        if item is None:
+            item = {
+                "nombre": ruta.name,
+                "fecha": fecha,
+                "bytes": tamano,
+                "tamano": _tamano(tamano),
+                "tipos": [],
+            }
+            agrupados[ruta.name] = item
+        item["tipos"].append({"texto": TIPOS[tipo], "color": COLORES[tipo]})
+    items = list(agrupados.values())
+
+    resumen = {tipo: {"cantidad": 0, "bytes": 0} for tipo in TIPOS}
+    items = []
+    for tipo, fecha, ruta in todos:
         tamano = ruta.stat().st_size
+        resumen[tipo]["cantidad"] += 1
+        resumen[tipo]["bytes"] += tamano
+        if tipo_sel and tipo != tipo_sel:
+            continue
+        if desde and not (desde <= fecha.date() <= fin):
+            continue
+        if q and q.lower() not in ruta.name.lower():
+            continue
         items.append({
             "nombre": ruta.name,
             "fecha": fecha,
             "bytes": tamano,
-            "mb": round(tamano / 1024 / 1024, 2),
-            "origen": origen,
-            "origen_texto": ORIGENES.get(origen, "Sin origen"),
+            "tamano": _tamano(tamano),
+            "tipo": tipo,
+            "tipo_texto": TIPOS[tipo],
+            "color": COLORES[tipo],
         })
 
     clave, inverso = ordenes[orden]
     items.sort(key=clave, reverse=inverso)
 
-    panel_activo = bool(origen_sel or desde or orden != "nuevos")
+    total_bytes = sum(r["bytes"] for r in resumen.values())
+    pestanas = [{"clave": "", "texto": "Todos", "cantidad": len(distintos), "tamano": _tamano(total_bytes)}]
+    for tipo in TIPOS:
+        pestanas.append({
+            "clave": tipo,
+            "texto": NOMBRES[tipo],
+            "cantidad": resumen[tipo]["cantidad"],
+            "tamano": _tamano(resumen[tipo]["bytes"]),
+        })
+
+    ultimo = todos[0][1] if todos else None
+    ultimo_ts = int(ultimo.timestamp() * 1000) if ultimo else 0
+    ahora_ts = int(datetime.now().timestamp() * 1000)
+    retenciones = {
+        "diarios": f"conserva {opciones['diarios']} días",
+        "semanales": f"conserva {opciones['semanales']} semanas",
+        "mensuales": f"conserva {opciones['mensuales']} meses",
+        "manuales": f"conserva los últimos {opciones['manuales']}",
+    }
+    tarjetas = [
+        {
+            "clave": tipo,
+            "texto": NOMBRES[tipo],
+            "cantidad": resumen[tipo]["cantidad"],
+            "tamano": _tamano(resumen[tipo]["bytes"]),
+            "color": COLORES[tipo],
+            "retencion": retenciones[tipo],
+        }
+        for tipo in ("diarios", "semanales", "mensuales", "manuales")
+    ]
+
+    try:
+        libre = _tamano(shutil.disk_usage(opciones["destino"]).free)
+    except OSError:
+        libre = "no disponible"
+
+    descarga = request.session.pop("descargar_respaldo", "")
+    descarga_url = reverse("descargar_respaldo", args=[descarga]) if descarga else ""
+
+    panel_activo = bool(desde or orden != "nuevos")
     return render(request, "tickets/respaldos.html", {
         "respaldos": items,
-        "total": len(todos),
+        "total": len(distintos),
         "carpeta": opciones["destino"],
         "copia": opciones["copia"],
         "diarios": opciones["diarios"],
         "semanales": opciones["semanales"],
         "mensuales": opciones["mensuales"],
+        "manuales": opciones["manuales"],
+        "pestanas": pestanas,
+        "ultimo": ultimo,
+        "ultimo_ts": ultimo_ts,
+        "ahora_ts": ahora_ts,
+        "tarjetas": tarjetas,
         "hora": config("BACKUP_HORA", default="02:00"),
         "automatico": config("BACKUP_ACTIVO", default=True, cast=bool),
         "q": q,
         "desde": desde.isoformat() if desde else "",
         "hasta": hasta.isoformat() if hasta else "",
-        "origen_sel": origen_sel,
         "orden": orden,
+        "tipo_sel": tipo_sel,
+        "pestanas": pestanas,
+        "espacio_total": _tamano(total_bytes),
+        "espacio_libre": libre,
+        "descarga_url": descarga_url,
         "panel_activo": panel_activo,
-        "hay_filtros": bool(q or panel_activo),
+        "hay_filtros": bool(q or panel_activo or tipo_sel),
     })
 
 @superadmin_required
 @require_POST
 def crear_respaldo(request):
     try:
-        avisos = respaldar.ejecutar(**respaldar.opciones_por_defecto(), log=lambda mensaje: None)
-    except respaldos.ErrorRespaldo as error:
+        archivo, avisos = respaldar.ejecutar(
+            **respaldar.opciones_por_defecto(), tipo="manuales", log=lambda mensaje: None
+        )
+    except (respaldos.ErrorRespaldo, OSError) as error:
         messages.error(request, f"No se pudo crear el respaldo: {error}")
         return redirect("lista_respaldos")
-    messages.success(request, "Respaldo creado correctamente.")
+    if request.POST.get("accion") == "descargar":
+        request.session["descargar_respaldo"] = archivo.name
+        messages.success(request, f"Respaldo {archivo.name} creado. La descarga empieza en unos segundos.")
+    else:
+        messages.success(request, f"Respaldo {archivo.name} creado y guardado en el servidor (Manuales).")
     for aviso in avisos:
         messages.warning(request, aviso)
     return redirect("lista_respaldos")
@@ -133,21 +242,20 @@ def subir_respaldo(request):
     archivo = request.FILES.get("archivo")
     if not archivo:
         messages.error(request, "Elige un archivo .zip de respaldo.")
-        return redirect("lista_respaldos")
-    limite_mb = config("BACKUP_MAX_SUBIDA_MB", default=2048, cast=int)
+        return _volver(request)
+    limite_mb = config("BACKUP_MAX_SUBIDA_MB", default=10240, cast=int)
     try:
         final, manifiesto = respaldos.guardar_subido(
             archivo, _carpeta(), max_bytes=limite_mb * 1024 * 1024
         )
-    except respaldos.ErrorRespaldo as error:
+    except (respaldos.ErrorRespaldo, OSError) as error:
         messages.error(request, f"No se pudo subir el respaldo: {error}")
-        return redirect("lista_respaldos")
+        return _volver(request)
     messages.success(
         request,
-        f"Respaldo {final.name} subido y verificado. Ya puedes restaurarlo desde la lista.",
+        f"Respaldo {final.name} subido y verificado (Manuales). Ya puedes restaurarlo desde la lista.",
     )
-    return redirect("lista_respaldos")
-
+    return _volver(request)
 
 @superadmin_required
 @require_POST
@@ -160,27 +268,16 @@ def restaurar_respaldo(request, nombre):
     opciones = respaldar.opciones_por_defecto()
     bd = settings.DATABASES["default"]
     actor_nombre = request.user.nombre
-    seguridad = None
 
     try:
         respaldos.validar_zip(ruta)
         with respaldos.bloqueo_restauracion(opciones["destino"]):
-            seguridad = respaldos.crear_respaldo(
-                bd, settings.MEDIA_ROOT, opciones["destino"],
-                pg_bin=opciones["pg_bin"], log=lambda mensaje: None,
-                origen="seguridad",
-            )
             respaldos.restaurar(
                 ruta, bd, settings.MEDIA_ROOT,
                 pg_bin=opciones["pg_bin"], log=lambda mensaje: None,
             )
     except respaldos.ErrorRespaldo as error:
         messages.error(request, f"No se pudo restaurar: {error}")
-        if seguridad:
-            messages.warning(
-                request,
-                f"El estado anterior quedó guardado en {seguridad.name}. Revisa el sistema antes de reintentar.",
-            )
         return redirect("lista_respaldos")
 
     connections.close_all()
@@ -197,15 +294,14 @@ def restaurar_respaldo(request, nombre):
             tipo=Evento.Tipo.CONFIG_CAMBIADA,
             actor=None,
             actor_nombre=actor_nombre,
-            detalle=f"Se restauró el respaldo {ruta.name}. Estado previo guardado en {seguridad.name}.",
+            detalle=f"Se restauró el respaldo {ruta.name}.",
         )
     except Exception:
         pass
 
     messages.success(
         request,
-        f"Respaldo {ruta.name} restaurado. Inicia sesión de nuevo con un usuario de ese respaldo. "
-        f"El estado anterior quedó en {seguridad.name}.",
+        f"Respaldo {ruta.name} restaurado. Inicia sesión de nuevo con un usuario de ese respaldo.",
     )
     for aviso in avisos:
         messages.warning(request, aviso)
@@ -222,8 +318,8 @@ def api_lista(request):
     if not _token_valido(request):
         raise Http404
     items = [
-        {"nombre": ruta.name, "bytes": ruta.stat().st_size, "fecha": fecha.isoformat()}
-        for fecha, ruta in respaldos.listar(_carpeta())
+        {"nombre": ruta.name, "tipo": tipo, "bytes": ruta.stat().st_size, "fecha": fecha.isoformat()}
+        for tipo, fecha, ruta in respaldos.listar_todos(_carpeta())
     ]
     return JsonResponse({"respaldos": items})
 

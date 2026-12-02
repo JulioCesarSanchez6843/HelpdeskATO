@@ -1,0 +1,7 @@
+{% extends "errores/base_error.html" %}
+{% load static %}
+{% block titulo %}Página no encontrada{% endblock %}
+{% block imagen %}{% static 'img/mascota/pregunta.png' %}{% endblock %}
+{% block codigo %}404{% endblock %}
+{% block encabezado %}Esta página no existe{% endblock %}
+{% block mensaje %}Busqué por todos lados y no la encontré. Puede que el enlace esté mal escrito o que ya no esté disponible.{% endblock %}

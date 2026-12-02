@@ -4,3 +4,4 @@ python-decouple
 Pillow
 openpyxl
 cryptography
+whitenoise

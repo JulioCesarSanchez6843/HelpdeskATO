@@ -1,6 +1,7 @@
 from datetime import timedelta
 from io import BytesIO
 
+from django.contrib import messages
 from django.db.models import Avg, Count, DurationField, ExpressionWrapper, F, Q
 from django.db.models.functions import TruncDate, TruncMonth
 from django.http import HttpResponse
@@ -9,6 +10,8 @@ from django.utils import dateformat, timezone
 from django.utils.dateparse import parse_date
 from openpyxl import Workbook
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+from openpyxl.chart import BarChart, PieChart, Reference
+from openpyxl.chart.label import DataLabelList
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
@@ -17,6 +20,16 @@ from apps.accounts.models import Usuario
 from apps.accounts.utilidades import entero_positivo
 from apps.catalog.models import Area, Categoria, Sucursal
 from apps.tickets.models import EncuestaSatisfaccion, Ticket
+from .exportacion import (
+    CAMPOS,
+    CAMPOS_POR_CLAVE,
+    CAMPOS_PREDETERMINADOS,
+    ETIQUETAS_FECHA,
+    GRUPOS_CAMPOS,
+    HOJAS_EXTRA,
+    OPCIONES_ESTADO,
+    OPCIONES_FECHA,
+)
 
 DURACION_RESOLUCION = ExpressionWrapper(
     F("resuelto_en") - F("creado_en"), output_field=DurationField()
@@ -455,7 +468,59 @@ def _horas_entre(inicio, fin):
     return round((fin - inicio).total_seconds() / 3600, 1)
 
 
-def _hoja_tabla(wb, titulo, encabezados, filas, anchos, fechas=(), envolver=()):
+def _estilo_grafico(grafico, titulo, ancho, alto):
+    grafico.title = titulo
+    grafico.width = ancho
+    grafico.height = alto
+    grafico.style = 10
+    if grafico.legend is not None:
+        grafico.legend.position = "b"
+
+
+def _grafico_barras(hoja, titulo, fila_ini, fila_fin, columnas, ancla,
+                    apilado=False, horizontal=True, limite=15):
+    fila_fin = min(fila_fin, fila_ini + limite - 1)
+    grafico = BarChart()
+    grafico.type = "bar" if horizontal else "col"
+    if apilado:
+        grafico.grouping = "stacked"
+        grafico.overlap = 100
+    for col in columnas:
+        grafico.add_data(
+            Reference(hoja, min_col=col, min_row=fila_ini - 1, max_row=fila_fin),
+            titles_from_data=True,
+        )
+    grafico.set_categories(Reference(hoja, min_col=1, min_row=fila_ini, max_row=fila_fin))
+    grafico.x_axis.delete = False
+    grafico.y_axis.delete = False
+    if horizontal:
+        grafico.x_axis.scaling.orientation = "maxMin"
+        grafico.y_axis.crosses = "max"
+    if len(columnas) == 1:
+        grafico.legend = None
+    alto = max(7.5, min(26, 3 + (fila_fin - fila_ini + 1) * 0.9)) if horizontal else 8
+    _estilo_grafico(grafico, titulo, 18, alto)
+    hoja.add_chart(grafico, ancla)
+
+
+def _grafico_pastel(hoja, titulo, fila_ini, fila_fin, ancla):
+    grafico = PieChart()
+    grafico.add_data(
+        Reference(hoja, min_col=2, min_row=fila_ini - 1, max_row=fila_fin),
+        titles_from_data=True,
+    )
+    grafico.set_categories(Reference(hoja, min_col=1, min_row=fila_ini, max_row=fila_fin))
+    grafico.dataLabels = DataLabelList()
+    grafico.dataLabels.showPercent = True
+    grafico.dataLabels.showVal = False
+    grafico.dataLabels.showCatName = False
+    grafico.dataLabels.showSerName = False
+    grafico.dataLabels.showLegendKey = False
+    _estilo_grafico(grafico, titulo, 14, 8)
+    hoja.add_chart(grafico, ancla)
+
+
+def _hoja_tabla(wb, titulo, encabezados, filas, anchos, fechas=(), envolver=(), grafica=None):
     hoja = wb.create_sheet(titulo)
     hoja.append(encabezados)
     _estilizar_encabezado(hoja, 1, len(encabezados))
@@ -471,6 +536,12 @@ def _hoja_tabla(wb, titulo, encabezados, filas, anchos, fechas=(), envolver=()):
     hoja.freeze_panes = "A2"
     if hoja.max_row > 1:
         hoja.auto_filter.ref = hoja.dimensions
+    if grafica and hoja.max_row > 1:
+        titulo_grafica, columnas, apilado = grafica
+        _grafico_barras(
+            hoja, titulo_grafica, 2, hoja.max_row, columnas,
+            f"{get_column_letter(len(encabezados) + 2)}2", apilado=apilado,
+        )
     return hoja
 
 
@@ -488,6 +559,142 @@ ENCABEZADOS_RESUMEN = [
 ]
 ANCHOS_RESUMEN = [30, 10, 12, 10, 12, 20, 22]
 
+def _hoja_agrupada(wb, base, titulo, campo, sin_valor):
+    _hoja_tabla(
+        wb, titulo, ENCABEZADOS_RESUMEN,
+        _filas_resumen(_resumen_por(base, campo, sin_valor)),
+        ANCHOS_RESUMEN,
+        grafica=(f"Tickets {titulo.lower()}", (3, 4), True),
+    )
+
+
+def _hoja_por_persona(wb, base):
+    personas = {}
+    resueltos = (
+        base.filter(
+            resuelto_por__isnull=False,
+            estado__in=[Ticket.Estado.POR_CONFIRMAR, Ticket.Estado.CERRADO],
+        )
+        .order_by()
+        .values("resuelto_por", "resuelto_por__nombre")
+        .annotate(
+            resueltos=Count("id"),
+            cerrados=Count("id", filter=Q(estado=Ticket.Estado.CERRADO)),
+            promedio=Avg(DURACION_RESOLUCION, filter=FILTRO_CON_RESOLUCION),
+        )
+    )
+    for fila in resueltos:
+        personas[fila["resuelto_por"]] = {
+            "nombre": fila["resuelto_por__nombre"],
+            "resueltos": fila["resueltos"],
+            "cerrados": fila["cerrados"],
+            "horas": _horas(fila["promedio"]),
+            "pendientes": 0,
+        }
+    pendientes = (
+        base.filter(estado__in=ESTADOS_PENDIENTES, asignado_a__isnull=False)
+        .order_by()
+        .values("asignado_a", "asignado_a__nombre")
+        .annotate(total=Count("id"))
+    )
+    for fila in pendientes:
+        dato = personas.setdefault(
+            fila["asignado_a"],
+            {"nombre": fila["asignado_a__nombre"], "resueltos": 0,
+             "cerrados": 0, "horas": None, "pendientes": 0},
+        )
+        dato["pendientes"] = fila["total"]
+    ordenadas = sorted(
+        personas.values(),
+        key=lambda d: (-d["resueltos"], -d["pendientes"], d["nombre"]),
+    )
+    _hoja_tabla(
+        wb, "Por persona",
+        ["Persona", "Tickets resueltos", "De ellos, cerrados",
+         "Pendientes asignados", "Horas promedio de resolución"],
+        [[d["nombre"], d["resueltos"], d["cerrados"], d["pendientes"], d["horas"]]
+         for d in ordenadas],
+        [30, 16, 18, 20, 22],
+        grafica=("Resueltos y pendientes por persona", (2, 4), False),
+    )
+
+
+def _hoja_resumen_general(wb, base, desde, hasta, con_sla, etiqueta="Creados"):
+    ahora = timezone.now()
+    por_estado = dict(
+        base.order_by().values_list("estado").annotate(total=Count("id"))
+    )
+    tiempos = base.aggregate(
+        resolucion=Avg(DURACION_RESOLUCION, filter=FILTRO_CON_RESOLUCION),
+        respuesta=Avg(
+            DURACION_PRIMERA_RESPUESTA, filter=FILTRO_CON_PRIMERA_RESPUESTA
+        ),
+    )
+    estados_sla = [t.estado_sla for t in con_sla]
+    cumplidos = estados_sla.count("Cumplido")
+    incumplidos = estados_sla.count("Incumplido")
+    resumen = wb.create_sheet("Resumen general")
+    resumen.append(["Resumen general de tickets"])
+    resumen["A1"].font = Font(bold=True, size=14)
+    resumen.append(["Generado", _local(ahora)])
+    resumen.cell(row=2, column=2).number_format = FORMATO_FECHA
+    resumen.append([f"{etiqueta} desde", desde.isoformat() if desde else "Sin límite"])
+    resumen.append([f"{etiqueta} hasta", hasta.isoformat() if hasta else "Sin límite"])
+    resumen.append(["Total de tickets", sum(por_estado.values())])
+    resumen.append([])
+    resumen.append(["Por estado", "Tickets"])
+    _estilizar_encabezado(resumen, resumen.max_row, 2)
+    ini_estado = resumen.max_row + 1
+    for valor, etiqueta_estado in Ticket.Estado.choices:
+        resumen.append([etiqueta_estado, por_estado.get(valor, 0)])
+    fin_estado = resumen.max_row
+    resumen.append([])
+    resumen.append(["Tiempos", "Horas"])
+    _estilizar_encabezado(resumen, resumen.max_row, 2)
+    resumen.append(["Promedio de primera respuesta", _horas(tiempos["respuesta"]) or "—"])
+    resumen.append(["Promedio de resolución", _horas(tiempos["resolucion"]) or "—"])
+    resumen.append([])
+    resumen.append(["SLA", "Tickets"])
+    _estilizar_encabezado(resumen, resumen.max_row, 2)
+    ini_sla = resumen.max_row + 1
+    for etiqueta_sla in ("En tiempo", "Por vencer", "Vencido", "Cumplido", "Incumplido"):
+        resumen.append([etiqueta_sla, estados_sla.count(etiqueta_sla)])
+    fin_sla = resumen.max_row
+    resumen.append([
+        "Cumplimiento (resueltos a tiempo)",
+        f"{round(cumplidos / (cumplidos + incumplidos) * 100)} %"
+        if (cumplidos + incumplidos) else "—",
+    ])
+    meses = list(
+        base.order_by()
+        .annotate(mes=TruncMonth("creado_en"))
+        .values("mes")
+        .annotate(total=Count("id"))
+        .order_by("mes")
+    )[-12:]
+    if meses:
+        resumen.append([])
+        resumen.append(["Tickets creados por mes", "Tickets"])
+        _estilizar_encabezado(resumen, resumen.max_row, 2)
+        ini_mes = resumen.max_row + 1
+        for fila in meses:
+            mes = timezone.localtime(fila["mes"])
+            resumen.append([f"{MESES[mes.month - 1]} {mes.year}", fila["total"]])
+        fin_mes = resumen.max_row
+    resumen.column_dimensions["A"].width = 38
+    resumen.column_dimensions["B"].width = 22
+    if sum(por_estado.values()):
+        _grafico_pastel(resumen, "Tickets por estado", ini_estado, fin_estado, "D2")
+    if sum(estados_sla.count(e) for e in ("En tiempo", "Por vencer", "Vencido", "Cumplido", "Incumplido")):
+        _grafico_barras(
+            resumen, "Estado del SLA", ini_sla, fin_sla, (2,), "D19", horizontal=False,
+        )
+    if meses:
+        _grafico_barras(
+            resumen, "Tickets creados por mes", ini_mes, fin_mes, (2,), "D36",
+            horizontal=False, limite=12,
+        )
+    wb.move_sheet(resumen, offset=-(len(wb.sheetnames) - 1))
 
 def _agregar_hojas(wb, request, desde, hasta):
     ahora = timezone.now()
@@ -571,116 +778,6 @@ def _agregar_hojas(wb, request, desde, hasta):
         filas, [8, 34, 12, 20, 24, 18, 18, 18, 14, 14],
         fechas=(6, 7, 8), envolver=(2,),
     )
-
-    _hoja_tabla(
-        wb, "Por categoría", ENCABEZADOS_RESUMEN,
-        _filas_resumen(_resumen_por(base, "categoria__nombre", "Sin categoría")),
-        ANCHOS_RESUMEN,
-    )
-    _hoja_tabla(
-        wb, "Por área", ENCABEZADOS_RESUMEN,
-        _filas_resumen(_resumen_por(base, "area__nombre", "Sin área")),
-        ANCHOS_RESUMEN,
-    )
-    if request.user.es_superadmin:
-        _hoja_tabla(
-            wb, "Por sucursal", ENCABEZADOS_RESUMEN,
-            _filas_resumen(_resumen_por(base, "sucursal__nombre", "Sin sucursal")),
-            ANCHOS_RESUMEN,
-        )
-
-    personas = {}
-    resueltos = (
-        base.filter(
-            resuelto_por__isnull=False,
-            estado__in=[Ticket.Estado.POR_CONFIRMAR, Ticket.Estado.CERRADO],
-        )
-        .order_by()
-        .values("resuelto_por", "resuelto_por__nombre")
-        .annotate(
-            resueltos=Count("id"),
-            cerrados=Count("id", filter=Q(estado=Ticket.Estado.CERRADO)),
-            promedio=Avg(DURACION_RESOLUCION, filter=FILTRO_CON_RESOLUCION),
-        )
-    )
-    for fila in resueltos:
-        personas[fila["resuelto_por"]] = {
-            "nombre": fila["resuelto_por__nombre"],
-            "resueltos": fila["resueltos"],
-            "cerrados": fila["cerrados"],
-            "horas": _horas(fila["promedio"]),
-            "pendientes": 0,
-        }
-    pendientes = (
-        base.filter(estado__in=ESTADOS_PENDIENTES, asignado_a__isnull=False)
-        .order_by()
-        .values("asignado_a", "asignado_a__nombre")
-        .annotate(total=Count("id"))
-    )
-    for fila in pendientes:
-        dato = personas.setdefault(
-            fila["asignado_a"],
-            {"nombre": fila["asignado_a__nombre"], "resueltos": 0,
-             "cerrados": 0, "horas": None, "pendientes": 0},
-        )
-        dato["pendientes"] = fila["total"]
-    ordenadas = sorted(
-        personas.values(),
-        key=lambda d: (-d["resueltos"], -d["pendientes"], d["nombre"]),
-    )
-    _hoja_tabla(
-        wb, "Por persona",
-        ["Persona", "Tickets resueltos", "De ellos, cerrados",
-         "Pendientes asignados", "Horas promedio de resolución"],
-        [[d["nombre"], d["resueltos"], d["cerrados"], d["pendientes"], d["horas"]]
-         for d in ordenadas],
-        [30, 16, 18, 20, 22],
-    )
-
-    por_estado = dict(
-        base.order_by().values_list("estado").annotate(total=Count("id"))
-    )
-    tiempos = base.aggregate(
-        resolucion=Avg(DURACION_RESOLUCION, filter=FILTRO_CON_RESOLUCION),
-        respuesta=Avg(
-            DURACION_PRIMERA_RESPUESTA, filter=FILTRO_CON_PRIMERA_RESPUESTA
-        ),
-    )
-    estados_sla = [t.estado_sla for t in con_sla]
-    cumplidos = estados_sla.count("Cumplido")
-    incumplidos = estados_sla.count("Incumplido")
-    resumen = wb.create_sheet("Resumen general")
-    resumen.append(["Resumen general de tickets"])
-    resumen["A1"].font = Font(bold=True, size=14)
-    resumen.append(["Generado", _local(ahora)])
-    resumen.cell(row=2, column=2).number_format = FORMATO_FECHA
-    resumen.append(["Creados desde", desde.isoformat() if desde else "Sin límite"])
-    resumen.append(["Creados hasta", hasta.isoformat() if hasta else "Sin límite"])
-    resumen.append(["Total de tickets", sum(por_estado.values())])
-    resumen.append([])
-    resumen.append(["Por estado", "Tickets"])
-    _estilizar_encabezado(resumen, resumen.max_row, 2)
-    for valor, etiqueta in Ticket.Estado.choices:
-        resumen.append([etiqueta, por_estado.get(valor, 0)])
-    resumen.append([])
-    resumen.append(["Tiempos", "Horas"])
-    _estilizar_encabezado(resumen, resumen.max_row, 2)
-    resumen.append(["Promedio de primera respuesta", _horas(tiempos["respuesta"]) or "—"])
-    resumen.append(["Promedio de resolución", _horas(tiempos["resolucion"]) or "—"])
-    resumen.append([])
-    resumen.append(["SLA", "Tickets"])
-    _estilizar_encabezado(resumen, resumen.max_row, 2)
-    for etiqueta in ("En tiempo", "Por vencer", "Vencido", "Cumplido", "Incumplido"):
-        resumen.append([etiqueta, estados_sla.count(etiqueta)])
-    resumen.append([
-        "Cumplimiento (resueltos a tiempo)",
-        f"{round(cumplidos / (cumplidos + incumplidos) * 100)} %"
-        if (cumplidos + incumplidos) else "—",
-    ])
-    resumen.column_dimensions["A"].width = 38
-    resumen.column_dimensions["B"].width = 22
-    wb.move_sheet(resumen, offset=-(len(wb.sheetnames) - 1))
-
 
 @admin_required
 def exportar_resueltos(request):
@@ -788,6 +885,7 @@ def exportar_resueltos(request):
         "Horas promedio hasta resolver",
         round(suma_horas / con_horas, 1) if con_horas else "—",
     ])
+    ancla_grafica = 2
     for titulo, datos in (
         ("Por área (departamento)", resumen_area),
         ("Por categoría", resumen_categoria),
@@ -795,8 +893,15 @@ def exportar_resueltos(request):
         resumen.append([])
         resumen.append([titulo, "Tickets"])
         _estilizar_encabezado(resumen, resumen.max_row, 2)
+        inicio_datos = resumen.max_row + 1
         for nombre, cantidad in sorted(datos.items(), key=lambda x: (-x[1], x[0])):
             resumen.append([_celda_segura(nombre), cantidad])
+        if resumen.max_row >= inicio_datos:
+            _grafico_barras(
+                resumen, f"Tickets resueltos {titulo.lower()}", inicio_datos,
+                resumen.max_row, (2,), f"D{ancla_grafica}",
+            )
+            ancla_grafica += 20
     resumen.column_dimensions["A"].width = 34
     resumen.column_dimensions["B"].width = 22
 
@@ -804,6 +909,140 @@ def exportar_resueltos(request):
     wb.save(salida)
 
     nombre = f"reporte_tickets_{timezone.localdate().isoformat()}.xlsx"
+    respuesta = HttpResponse(
+        salida.getvalue(),
+        content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+    respuesta["Content-Disposition"] = f'attachment; filename="{nombre}"'
+    return respuesta
+
+
+
+def _fecha_valor(texto):
+    try:
+        return parse_date((texto or "").strip())
+    except ValueError:
+        return None
+
+
+def _contexto_avanzado(request, seleccion, extras, datos):
+    sucursales = Sucursal.objects.order_by("nombre") if request.user.es_superadmin else []
+    return {
+        "grupos": [
+            (grupo, [c for c in CAMPOS if c.grupo == grupo]) for grupo in GRUPOS_CAMPOS
+        ],
+        "hojas_extra": [
+            h for h in HOJAS_EXTRA if request.user.es_superadmin or not h.solo_superadmin
+        ],
+        "opciones_estado": OPCIONES_ESTADO,
+        "opciones_fecha": OPCIONES_FECHA,
+        "sucursales": sucursales,
+        "seleccion": seleccion,
+        "extras_seleccionados": extras,
+        "datos": datos,
+        "total_campos": len(CAMPOS),
+    }
+
+
+@admin_required
+def exportar_avanzado(request):
+    if request.method != "POST":
+        return render(
+            request,
+            "dashboard/exportar_avanzado.html",
+            _contexto_avanzado(request, CAMPOS_PREDETERMINADOS, ["resumen"], {}),
+        )
+
+    datos = {
+        "desde": request.POST.get("desde", ""),
+        "hasta": request.POST.get("hasta", ""),
+        "campo_fecha": request.POST.get("campo_fecha", "creado_en"),
+        "estado": request.POST.get("estado", ""),
+        "sucursal": request.POST.get("sucursal", ""),
+    }
+    claves = [c.clave for c in CAMPOS if c.clave in set(request.POST.getlist("campos"))]
+    extras = [
+        h.clave for h in HOJAS_EXTRA
+        if h.clave in set(request.POST.getlist("hojas"))
+        and (request.user.es_superadmin or not h.solo_superadmin)
+    ]
+    if not claves:
+        messages.error(request, "Selecciona al menos un campo para descargar.")
+        return render(
+            request,
+            "dashboard/exportar_avanzado.html",
+            _contexto_avanzado(request, claves, extras, datos),
+        )
+
+    campo_fecha = datos["campo_fecha"]
+    if campo_fecha not in dict(OPCIONES_FECHA):
+        campo_fecha = "creado_en"
+    desde = _fecha_valor(datos["desde"])
+    hasta = _fecha_valor(datos["hasta"])
+    if desde and hasta and desde > hasta:
+        desde, hasta = hasta, desde
+
+    base = Ticket.objects.all()
+    if request.user.es_superadmin:
+        sucursal_id = entero_positivo(datos["sucursal"])
+        if sucursal_id is not None:
+            base = base.filter(sucursal_id=sucursal_id)
+    else:
+        base = base.filter(sucursal_id=request.user.sucursal_id)
+    if datos["estado"] == "PENDIENTES":
+        base = base.filter(estado__in=ESTADOS_PENDIENTES)
+    elif datos["estado"] in Ticket.Estado.values:
+        base = base.filter(estado=datos["estado"])
+    if desde:
+        base = base.filter(**{f"{campo_fecha}__date__gte": desde})
+    if hasta:
+        base = base.filter(**{f"{campo_fecha}__date__lte": hasta})
+
+    tickets = (
+        base.select_related(
+            "area", "categoria", "sucursal", "creado_por", "creado_por__area",
+            "creado_por__puesto", "asignado_a", "resuelto_por", "escalado_por",
+            "encuesta",
+        )
+        .annotate(
+            num_adjuntos=Count("adjuntos", distinct=True),
+            num_comentarios=Count("comentarios", distinct=True),
+        )
+        .order_by("-creado_en", "-id")
+    )
+
+    campos = [CAMPOS_POR_CLAVE[clave] for clave in claves]
+    ahora = timezone.now()
+    filas = [[c.valor(t, ahora) for c in campos] for t in tickets]
+
+    wb = Workbook()
+    wb.remove(wb.active)
+    _hoja_tabla(
+        wb, "Tickets",
+        [c.etiqueta for c in campos],
+        filas,
+        [c.ancho for c in campos],
+        fechas=tuple(i for i, c in enumerate(campos, start=1) if c.tipo == "fecha"),
+        envolver=tuple(i for i, c in enumerate(campos, start=1) if c.tipo == "largo"),
+    )
+
+    if "categoria" in extras:
+        _hoja_agrupada(wb, base, "Por categoría", "categoria__nombre", "Sin categoría")
+    if "area" in extras:
+        _hoja_agrupada(wb, base, "Por área", "area__nombre", "Sin área")
+    if "sucursal" in extras:
+        _hoja_agrupada(wb, base, "Por sucursal", "sucursal__nombre", "Sin sucursal")
+    if "persona" in extras:
+        _hoja_por_persona(wb, base)
+    if "resumen" in extras:
+        con_sla = list(base.filter(sla_vence_en__isnull=False))
+        _hoja_resumen_general(
+            wb, base, desde, hasta, con_sla, ETIQUETAS_FECHA[campo_fecha]
+        )
+
+    salida = BytesIO()
+    wb.save(salida)
+    nombre = f"reporte_tickets_personalizado_{timezone.localdate().isoformat()}.xlsx"
     respuesta = HttpResponse(
         salida.getvalue(),
         content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

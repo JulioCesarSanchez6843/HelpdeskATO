@@ -1,0 +1,7 @@
+{% extends "errores/base_error.html" %}
+{% load static %}
+{% block titulo %}Acceso denegado{% endblock %}
+{% block imagen %}{% static 'img/mascota/enojado.png' %}{% endblock %}
+{% block codigo %}403{% endblock %}
+{% block encabezado %}No tienes permiso para entrar aquí{% endblock %}
+{% block mensaje %}Tu cuenta no tiene acceso a esta sección. Si crees que es un error, pídele a un administrador que revise tus permisos.{% endblock %}

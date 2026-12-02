@@ -1,0 +1,11 @@
+{% extends "errores/base_error.html" %}
+{% load static %}
+{% block titulo %}Error del servidor{% endblock %}
+{% block imagen %}{% static 'img/mascota/triste.png' %}{% endblock %}
+{% block codigo %}500{% endblock %}
+{% block encabezado %}Algo salió mal de nuestro lado{% endblock %}
+{% block mensaje %}Ocurrió un error inesperado. Intenta de nuevo en unos minutos y, si sigue pasando, avisa al área de soporte técnico.{% endblock %}
+{% block botones %}
+<button type="button" class="boton" onclick="location.reload()">Intentar de nuevo</button>
+<a class="boton secundario" href="/">Ir al inicio</a>
+{% endblock %}
