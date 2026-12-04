@@ -1,11 +1,9 @@
 {% if not sin_fechas %}
-<div class="col-6 col-md-3 col-xl-2">
-    <label class="form-label small mb-1" for="{{ p }}_desde">Desde</label>
-    <input type="date" class="form-control form-control-sm" id="{{ p }}_desde" name="{{ p }}_desde" value="{{ f.desde }}">
-</div>
-<div class="col-6 col-md-3 col-xl-2">
-    <label class="form-label small mb-1" for="{{ p }}_hasta">Hasta</label>
-    <input type="date" class="form-control form-control-sm" id="{{ p }}_hasta" name="{{ p }}_hasta" value="{{ f.hasta }}">
+<div class="col-12 col-md-6 col-xl-4">
+    <label class="form-label small mb-1">Fechas</label>
+    <input type="text" class="form-control form-control-sm rango-fechas" data-pequeno data-un-dia data-desde="{{ p }}_desde" data-hasta="{{ p }}_hasta" placeholder="Un día o un rango">
+    <input type="hidden" name="{{ p }}_desde" value="{{ f.desde }}">
+    <input type="hidden" name="{{ p }}_hasta" value="{{ f.hasta }}">
 </div>
 {% endif %}
 {% if user.es_superadmin and not sin_sucursal %}

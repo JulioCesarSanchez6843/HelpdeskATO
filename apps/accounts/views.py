@@ -7,9 +7,8 @@ from django.core.cache import cache
 from django.core.files.base import ContentFile
 from django.core.paginator import Paginator
 from django.db.models import Count, F, OuterRef, Q, Subquery
-from django.http import FileResponse, Http404, HttpResponse, JsonResponse
+from django.http import FileResponse, Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
-from django.urls import reverse
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST
@@ -26,7 +25,7 @@ from apps.actividad.models import Evento
 from apps.actividad.registro import registrar as registrar_evento
 from apps.manuales.models import Manual
 from apps.tickets import emails as correos
-from apps.tickets.models import ConfiguracionSistema, CorreoPendiente, Notificacion, Ticket
+from apps.tickets.models import ConfiguracionSistema, CorreoPendiente, Ticket
 from apps.tickets.views import _tickets_visibles
 
 from . import correos_password

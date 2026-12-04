@@ -3,8 +3,8 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import Case, Count, F, IntegerField, Prefetch, Q, Value, When
-from django.http import FileResponse, Http404, HttpResponse
+from django.db.models import Case, Count, F, IntegerField, Q, Value, When
+from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.utils.dateparse import parse_date
@@ -537,6 +537,9 @@ def _aplicar_respuesta(ticket_pk, actor, accion, motivo):
 def _motivo(request):
     return request.POST.get("motivo", "").strip()[:1000]
 
+def _errores_de_formulario(form, por_defecto):
+    mensaje = " ".join(e for errores in form.errors.values() for e in errores)
+    return mensaje or por_defecto
 
 @login_required
 @require_POST
@@ -712,8 +715,9 @@ def asignar_ticket(request, pk):
     form = AsignarTicketForm(request.POST, ticket=ticket)
 
     if not form.is_valid():
-        mensaje = " ".join(e for errores in form.errors.values() for e in errores)
-        messages.error(request, mensaje or "Revisa los datos de la asignación.")
+        messages.error(
+            request, _errores_de_formulario(form, "Revisa los datos de la asignación.")
+        )
     else:
         destino = form.cleaned_data["asignado_a"]
         prioridad = form.cleaned_data["prioridad"]
@@ -757,10 +761,9 @@ def escalar_ticket(request, pk):
                 )
                 messages.success(request, "Ticket escalado.")
             else:
-                mensaje = " ".join(
-                    e for errores in form.errors.values() for e in errores
+                messages.error(
+                    request, _errores_de_formulario(form, "Revisa los datos de la escalada.")
                 )
-                messages.error(request, mensaje or "Revisa los datos de la escalada.")
 
     return redirect("detalle_ticket", pk=pk)
 

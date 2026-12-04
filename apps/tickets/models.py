@@ -113,6 +113,12 @@ class Ticket(models.Model):
         indexes = [
             models.Index(fields=["estado", "sucursal"]),
             models.Index(fields=["creado_en"]),
+            models.Index(fields=["sucursal", "-creado_en"], name="tickets_suc_creado_idx"),
+            models.Index(
+                fields=["sla_vence_en"],
+                condition=models.Q(sla_vence_en__isnull=False),
+                name="tickets_sla_vence_idx",
+            ),
         ]
 
     @property

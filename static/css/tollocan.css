@@ -1330,6 +1330,10 @@ a > .card:hover {
     background: rgba(var(--tollocan-rgb), 0.06);
 }
 
+.flatpickr-wrapper {
+    display: block;
+}
+
 @media (max-width: 575.98px) {
     .buscador-fila {
         flex-wrap: wrap;

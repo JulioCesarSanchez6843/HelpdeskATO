@@ -175,8 +175,12 @@
 
             document.querySelectorAll("input.rango-fechas").forEach(function (campo) {
                 var formulario = campo.form;
-                var desde = formulario.querySelector("input[name='desde']");
-                var hasta = formulario.querySelector("input[name='hasta']");
+                var nombreDesde = campo.getAttribute("data-desde") || "desde";
+                var nombreHasta = campo.getAttribute("data-hasta") || "hasta";
+                var desde = formulario.querySelector("input[name='" + nombreDesde + "']");
+                var hasta = formulario.querySelector("input[name='" + nombreHasta + "']");
+                var enviarAlCerrar = !campo.hasAttribute("data-sin-envio");
+                var unDia = campo.hasAttribute("data-un-dia");
                 var inicial = [];
                 if (desde.value) inicial.push(desde.value);
                 if (hasta.value) inicial.push(hasta.value);
@@ -189,7 +193,8 @@
                     dateFormat: "Y-m-d",
                     altInput: true,
                     altFormat: "d M Y",
-                    altInputClass: "form-control",
+                    altInputClass: campo.hasAttribute("data-pequeno") ? "form-control form-control-sm" : "form-control",
+                    static: campo.hasAttribute("data-estatico"),
                     defaultDate: inicial,
                     onReady: function (fechas, texto, instancia) {
                         var boton = document.createElement("div");
@@ -208,7 +213,10 @@
                         instancia.set("minDate", null);
                         desde.value = fechas[0] ? instancia.formatDate(fechas[0], "Y-m-d") : "";
                         hasta.value = fechas[1] ? instancia.formatDate(fechas[1], "Y-m-d") : "";
-                        if (desde.value !== desdeAnterior || hasta.value !== hastaAnterior) {
+                        if (unDia && desde.value && !hasta.value) {
+                            hasta.value = desde.value;
+                        }
+                        if (enviarAlCerrar && (desde.value !== desdeAnterior || hasta.value !== hastaAnterior)) {
                             formulario.submit();
                         }
                     }

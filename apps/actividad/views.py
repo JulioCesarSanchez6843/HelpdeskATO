@@ -60,10 +60,16 @@ def _aplicar_filtros(request, eventos):
 
     desde = _fecha(request, "desde")
     hasta = _fecha(request, "hasta")
-    if desde:
-        eventos = eventos.filter(creado_en__date__gte=desde)
-    if hasta:
-        eventos = eventos.filter(creado_en__date__lte=hasta)
+    if desde and hasta:
+        if desde > hasta:
+            desde, hasta = hasta, desde
+        eventos = eventos.filter(creado_en__date__range=(desde, hasta))
+    elif desde:
+        eventos = eventos.filter(creado_en__date=desde)
+        hasta = None
+    else:
+        desde = None
+        hasta = None
 
     tipo = request.GET.get("tipo", "")
     if tipo in TIPOS_VALIDOS:

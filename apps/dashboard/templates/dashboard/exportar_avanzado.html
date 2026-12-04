@@ -16,35 +16,38 @@
     <div class="card shadow-sm mb-3">
         <div class="card-body">
             <h5 class="card-title"><i class="bi bi-funnel me-1"></i>1. ¿Qué tickets quieres?</h5>
-            <div class="row g-3">
-                <div class="col-md-3">
-                    <label class="form-label small mb-1" for="campo_fecha">Filtrar fechas por</label>
-                    <select class="form-select form-select-sm" id="campo_fecha" name="campo_fecha">
-                        {% for valor, etiqueta in opciones_fecha %}
-                        <option value="{{ valor }}" {% if datos.campo_fecha == valor %}selected{% endif %}>{{ etiqueta }}</option>
-                        {% endfor %}
-                    </select>
+                        <div class="buscador-panel">
+
+                <div>
+                    <label>Filtrar fechas por</label>
+                    {% for valor, etiqueta in opciones_fecha %}
+                    <div class="form-check">
+                        <input class="form-check-input" type="checkbox" name="campo_fecha" value="{{ valor }}" id="fecha_{{ valor }}" {% if valor in datos.campos_fecha %}checked{% endif %}>
+                        <label class="form-check-label" for="fecha_{{ valor }}">{{ etiqueta }}</label>
+                    </div>
+                    {% endfor %}
                 </div>
-                <div class="col-md-2">
-                    <label class="form-label small mb-1" for="desde">Desde</label>
-                    <input type="date" class="form-control form-control-sm" id="desde" name="desde" value="{{ datos.desde }}">
+
+                <div>
+                    <label>Fechas</label>
+                    <input type="text" class="form-control rango-fechas" data-sin-envio data-un-dia placeholder="Un día o un rango">
+                    <input type="hidden" name="desde" value="{{ datos.desde }}">
+                    <input type="hidden" name="hasta" value="{{ datos.hasta }}">
                 </div>
-                <div class="col-md-2">
-                    <label class="form-label small mb-1" for="hasta">Hasta</label>
-                    <input type="date" class="form-control form-control-sm" id="hasta" name="hasta" value="{{ datos.hasta }}">
-                </div>
-                <div class="col-md-3">
-                    <label class="form-label small mb-1" for="estado">Estado</label>
-                    <select class="form-select form-select-sm" id="estado" name="estado">
+
+                <div>
+                    <label>Estado</label>
+                    <select name="estado" class="form-select">
                         {% for valor, etiqueta in opciones_estado %}
                         <option value="{{ valor }}" {% if datos.estado == valor %}selected{% endif %}>{{ etiqueta }}</option>
                         {% endfor %}
                     </select>
                 </div>
+
                 {% if user.es_superadmin %}
-                <div class="col-md-2">
-                    <label class="form-label small mb-1" for="sucursal">Sucursal</label>
-                    <select class="form-select form-select-sm" id="sucursal" name="sucursal">
+                <div>
+                    <label>Sucursal</label>
+                    <select name="sucursal" class="form-select">
                         <option value="">Todas</option>
                         {% for s in sucursales %}
                         <option value="{{ s.pk }}" {% if datos.sucursal == s.pk|stringformat:"s" %}selected{% endif %}>{{ s.nombre }}</option>
@@ -52,6 +55,7 @@
                     </select>
                 </div>
                 {% endif %}
+
             </div>
             <small class="text-muted d-block mt-2">Sin fechas se descargan todos los tickets que cumplan el estado elegido.</small>
         </div>

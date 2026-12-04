@@ -55,13 +55,10 @@
         <div class="buscador-panel">
 
             <div>
-                <label>Desde</label>
-                <input type="date" name="desde" value="{{ filtros.desde }}" class="form-control" onchange="this.form.submit()">
-            </div>
-
-            <div>
-                <label>Hasta</label>
-                <input type="date" name="hasta" value="{{ filtros.hasta }}" class="form-control" onchange="this.form.submit()">
+                <label>Fecha</label>
+                <input type="text" class="form-control rango-fechas" placeholder="Un día o un rango">
+                <input type="hidden" name="desde" value="{{ filtros.desde }}">
+                <input type="hidden" name="hasta" value="{{ filtros.hasta }}">
             </div>
 
             <div>

@@ -11,7 +11,8 @@ from django.utils.dateparse import parse_date
 from openpyxl import Workbook
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.chart import BarChart, PieChart, Reference
-from openpyxl.chart.label import DataLabelList
+from openpyxl.chart.label import DataLabel, DataLabelList
+from openpyxl.chart.series import DataPoint
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
@@ -468,13 +469,38 @@ def _horas_entre(inicio, fin):
     return round((fin - inicio).total_seconds() / 3600, 1)
 
 
+PALETA = ["2E75B6", "ED7D31", "70AD47", "FFC000", "7F7F7F", "9DC3E6", "C55A11", "A9D18E"]
+FILAS_GRAFICO = 17
+
+
+def _filas_de_grafico(alto):
+    return int(alto / 0.5) + 2
+
+
+def _reservar_espacio(hoja, fila_titulo, filas=FILAS_GRAFICO):
+    faltan = fila_titulo + filas - hoja.max_row
+    for _ in range(max(faltan, 0)):
+        hoja.append([])
+
+
 def _estilo_grafico(grafico, titulo, ancho, alto):
     grafico.title = titulo
+    grafico.title.overlay = False
     grafico.width = ancho
     grafico.height = alto
-    grafico.style = 10
+    grafico.style = 2
     if grafico.legend is not None:
         grafico.legend.position = "b"
+
+
+def _etiquetas(grafico, valor=True, porcentaje=False):
+    grafico.dataLabels = DataLabelList()
+    grafico.dataLabels.showVal = valor
+    grafico.dataLabels.showPercent = porcentaje
+    grafico.dataLabels.showCatName = False
+    grafico.dataLabels.showSerName = False
+    grafico.dataLabels.showLegendKey = False
+    grafico.dataLabels.numFmt = "0%;;" if porcentaje else "0;;"
 
 
 def _grafico_barras(hoja, titulo, fila_ini, fila_fin, columnas, ancla,
@@ -482,6 +508,7 @@ def _grafico_barras(hoja, titulo, fila_ini, fila_fin, columnas, ancla,
     fila_fin = min(fila_fin, fila_ini + limite - 1)
     grafico = BarChart()
     grafico.type = "bar" if horizontal else "col"
+    grafico.gapWidth = 60
     if apilado:
         grafico.grouping = "stacked"
         grafico.overlap = 100
@@ -491,16 +518,26 @@ def _grafico_barras(hoja, titulo, fila_ini, fila_fin, columnas, ancla,
             titles_from_data=True,
         )
     grafico.set_categories(Reference(hoja, min_col=1, min_row=fila_ini, max_row=fila_fin))
+    for i, serie in enumerate(grafico.series):
+        color = PALETA[i % len(PALETA)]
+        serie.graphicalProperties.solidFill = color
+        serie.graphicalProperties.line.solidFill = color
+    if not apilado:
+        _etiquetas(grafico)
+        grafico.y_axis.majorGridlines = None
     grafico.x_axis.delete = False
     grafico.y_axis.delete = False
+    grafico.y_axis.number_format = "0"
     if horizontal:
         grafico.x_axis.scaling.orientation = "maxMin"
         grafico.y_axis.crosses = "max"
     if len(columnas) == 1:
         grafico.legend = None
-    alto = max(7.5, min(26, 3 + (fila_fin - fila_ini + 1) * 0.9)) if horizontal else 8
+    cantidad = fila_fin - fila_ini + 1
+    alto = max(7.5, min(26, 3 + cantidad * 0.9)) if horizontal else 8
     _estilo_grafico(grafico, titulo, 18, alto)
     hoja.add_chart(grafico, ancla)
+    return _filas_de_grafico(alto)
 
 
 def _grafico_pastel(hoja, titulo, fila_ini, fila_fin, ancla):
@@ -510,14 +547,21 @@ def _grafico_pastel(hoja, titulo, fila_ini, fila_fin, ancla):
         titles_from_data=True,
     )
     grafico.set_categories(Reference(hoja, min_col=1, min_row=fila_ini, max_row=fila_fin))
-    grafico.dataLabels = DataLabelList()
-    grafico.dataLabels.showPercent = True
-    grafico.dataLabels.showVal = False
-    grafico.dataLabels.showCatName = False
-    grafico.dataLabels.showSerName = False
-    grafico.dataLabels.showLegendKey = False
+    for i in range(fila_fin - fila_ini + 1):
+        punto = DataPoint(idx=i)
+        punto.graphicalProperties.solidFill = PALETA[i % len(PALETA)]
+        grafico.series[0].dPt.append(punto)
+    _etiquetas(grafico, valor=False, porcentaje=True)
+    for i in range(fila_fin - fila_ini + 1):
+        if not hoja.cell(row=fila_ini + i, column=2).value:
+            grafico.dataLabels.dLbl.append(DataLabel(
+                idx=i, showVal=False, showPercent=False, showCatName=False,
+                showSerName=False, showLegendKey=False,
+            ))
     _estilo_grafico(grafico, titulo, 14, 8)
+    grafico.legend.position = "r"
     hoja.add_chart(grafico, ancla)
+    return _filas_de_grafico(8)
 
 
 def _hoja_tabla(wb, titulo, encabezados, filas, anchos, fechas=(), envolver=(), grafica=None):
@@ -558,6 +602,7 @@ ENCABEZADOS_RESUMEN = [
     "Horas promedio de resolución", "Horas promedio de primera respuesta",
 ]
 ANCHOS_RESUMEN = [30, 10, 12, 10, 12, 20, 22]
+
 
 def _hoja_agrupada(wb, base, titulo, campo, sin_valor):
     _hoja_tabla(
@@ -642,22 +687,30 @@ def _hoja_resumen_general(wb, base, desde, hasta, con_sla, etiqueta="Creados"):
     resumen.append([f"{etiqueta} hasta", hasta.isoformat() if hasta else "Sin límite"])
     resumen.append(["Total de tickets", sum(por_estado.values())])
     resumen.append([])
-    resumen.append(["Por estado", "Tickets"])
-    _estilizar_encabezado(resumen, resumen.max_row, 2)
-    ini_estado = resumen.max_row + 1
-    for valor, etiqueta_estado in Ticket.Estado.choices:
-        resumen.append([etiqueta_estado, por_estado.get(valor, 0)])
-    fin_estado = resumen.max_row
-    resumen.append([])
     resumen.append(["Tiempos", "Horas"])
     _estilizar_encabezado(resumen, resumen.max_row, 2)
     resumen.append(["Promedio de primera respuesta", _horas(tiempos["respuesta"]) or "—"])
     resumen.append(["Promedio de resolución", _horas(tiempos["resolucion"]) or "—"])
     resumen.append([])
+    resumen.append(["Por estado", "Tickets"])
+    _estilizar_encabezado(resumen, resumen.max_row, 2)
+    fila_estado = resumen.max_row
+    ini_estado = fila_estado + 1
+    for valor, etiqueta_estado in Ticket.Estado.choices:
+        resumen.append([etiqueta_estado, por_estado.get(valor, 0)])
+    fin_estado = resumen.max_row
+    if sum(por_estado.values()):
+        filas_grafico = _grafico_pastel(
+            resumen, "Tickets por estado", ini_estado, fin_estado, f"D{fila_estado}",
+        )
+        _reservar_espacio(resumen, fila_estado, filas_grafico)
+    resumen.append([])
     resumen.append(["SLA", "Tickets"])
     _estilizar_encabezado(resumen, resumen.max_row, 2)
-    ini_sla = resumen.max_row + 1
-    for etiqueta_sla in ("En tiempo", "Por vencer", "Vencido", "Cumplido", "Incumplido"):
+    fila_sla = resumen.max_row
+    ini_sla = fila_sla + 1
+    etiquetas_sla = ("En tiempo", "Por vencer", "Vencido", "Cumplido", "Incumplido")
+    for etiqueta_sla in etiquetas_sla:
         resumen.append([etiqueta_sla, estados_sla.count(etiqueta_sla)])
     fin_sla = resumen.max_row
     resumen.append([
@@ -665,6 +718,12 @@ def _hoja_resumen_general(wb, base, desde, hasta, con_sla, etiqueta="Creados"):
         f"{round(cumplidos / (cumplidos + incumplidos) * 100)} %"
         if (cumplidos + incumplidos) else "—",
     ])
+    if sum(estados_sla.count(e) for e in etiquetas_sla):
+        filas_grafico = _grafico_barras(
+            resumen, "Estado del SLA", ini_sla, fin_sla, (2,), f"D{fila_sla}",
+            horizontal=False,
+        )
+        _reservar_espacio(resumen, fila_sla, filas_grafico)
     meses = list(
         base.order_by()
         .annotate(mes=TruncMonth("creado_en"))
@@ -676,25 +735,21 @@ def _hoja_resumen_general(wb, base, desde, hasta, con_sla, etiqueta="Creados"):
         resumen.append([])
         resumen.append(["Tickets creados por mes", "Tickets"])
         _estilizar_encabezado(resumen, resumen.max_row, 2)
-        ini_mes = resumen.max_row + 1
+        fila_mes = resumen.max_row
+        ini_mes = fila_mes + 1
         for fila in meses:
             mes = timezone.localtime(fila["mes"])
             resumen.append([f"{MESES[mes.month - 1]} {mes.year}", fila["total"]])
         fin_mes = resumen.max_row
-    resumen.column_dimensions["A"].width = 38
-    resumen.column_dimensions["B"].width = 22
-    if sum(por_estado.values()):
-        _grafico_pastel(resumen, "Tickets por estado", ini_estado, fin_estado, "D2")
-    if sum(estados_sla.count(e) for e in ("En tiempo", "Por vencer", "Vencido", "Cumplido", "Incumplido")):
         _grafico_barras(
-            resumen, "Estado del SLA", ini_sla, fin_sla, (2,), "D19", horizontal=False,
-        )
-    if meses:
-        _grafico_barras(
-            resumen, "Tickets creados por mes", ini_mes, fin_mes, (2,), "D36",
+            resumen, "Tickets creados por mes", ini_mes, fin_mes, (2,), f"D{fila_mes}",
             horizontal=False, limite=12,
         )
+    resumen.column_dimensions["A"].width = 38
+    resumen.column_dimensions["B"].width = 22
+    resumen.column_dimensions["C"].width = 4
     wb.move_sheet(resumen, offset=-(len(wb.sheetnames) - 1))
+
 
 def _agregar_hojas(wb, request, desde, hasta):
     ahora = timezone.now()
@@ -778,6 +833,7 @@ def _agregar_hojas(wb, request, desde, hasta):
         filas, [8, 34, 12, 20, 24, 18, 18, 18, 14, 14],
         fechas=(6, 7, 8), envolver=(2,),
     )
+
 
 @admin_required
 def exportar_resueltos(request):
@@ -885,7 +941,6 @@ def exportar_resueltos(request):
         "Horas promedio hasta resolver",
         round(suma_horas / con_horas, 1) if con_horas else "—",
     ])
-    ancla_grafica = 2
     for titulo, datos in (
         ("Por área (departamento)", resumen_area),
         ("Por categoría", resumen_categoria),
@@ -893,17 +948,19 @@ def exportar_resueltos(request):
         resumen.append([])
         resumen.append([titulo, "Tickets"])
         _estilizar_encabezado(resumen, resumen.max_row, 2)
-        inicio_datos = resumen.max_row + 1
+        fila_titulo = resumen.max_row
+        inicio_datos = fila_titulo + 1
         for nombre, cantidad in sorted(datos.items(), key=lambda x: (-x[1], x[0])):
             resumen.append([_celda_segura(nombre), cantidad])
         if resumen.max_row >= inicio_datos:
-            _grafico_barras(
+            filas_grafico = _grafico_barras(
                 resumen, f"Tickets resueltos {titulo.lower()}", inicio_datos,
-                resumen.max_row, (2,), f"D{ancla_grafica}",
+                resumen.max_row, (2,), f"D{fila_titulo}",
             )
-            ancla_grafica += 20
+            _reservar_espacio(resumen, fila_titulo, filas_grafico)
     resumen.column_dimensions["A"].width = 34
     resumen.column_dimensions["B"].width = 22
+    resumen.column_dimensions["C"].width = 4
 
     salida = BytesIO()
     wb.save(salida)
@@ -915,7 +972,6 @@ def exportar_resueltos(request):
     )
     respuesta["Content-Disposition"] = f'attachment; filename="{nombre}"'
     return respuesta
-
 
 
 def _fecha_valor(texto):
@@ -950,13 +1006,15 @@ def exportar_avanzado(request):
         return render(
             request,
             "dashboard/exportar_avanzado.html",
-            _contexto_avanzado(request, CAMPOS_PREDETERMINADOS, ["resumen"], {}),
+            _contexto_avanzado(
+                request, CAMPOS_PREDETERMINADOS, ["resumen"], {"campos_fecha": ["creado_en"]}
+            ),
         )
 
     datos = {
         "desde": request.POST.get("desde", ""),
         "hasta": request.POST.get("hasta", ""),
-        "campo_fecha": request.POST.get("campo_fecha", "creado_en"),
+        "campos_fecha": request.POST.getlist("campo_fecha"),
         "estado": request.POST.get("estado", ""),
         "sucursal": request.POST.get("sucursal", ""),
     }
@@ -974,9 +1032,7 @@ def exportar_avanzado(request):
             _contexto_avanzado(request, claves, extras, datos),
         )
 
-    campo_fecha = datos["campo_fecha"]
-    if campo_fecha not in dict(OPCIONES_FECHA):
-        campo_fecha = "creado_en"
+    campos_fecha = [c for c, _ in OPCIONES_FECHA if c in datos["campos_fecha"]] or ["creado_en"]
     desde = _fecha_valor(datos["desde"])
     hasta = _fecha_valor(datos["hasta"])
     if desde and hasta and desde > hasta:
@@ -993,10 +1049,16 @@ def exportar_avanzado(request):
         base = base.filter(estado__in=ESTADOS_PENDIENTES)
     elif datos["estado"] in Ticket.Estado.values:
         base = base.filter(estado=datos["estado"])
-    if desde:
-        base = base.filter(**{f"{campo_fecha}__date__gte": desde})
-    if hasta:
-        base = base.filter(**{f"{campo_fecha}__date__lte": hasta})
+    if desde or hasta:
+        filtro_fechas = Q()
+        for campo in campos_fecha:
+            condicion = Q(**{f"{campo}__isnull": False})
+            if desde:
+                condicion &= Q(**{f"{campo}__date__gte": desde})
+            if hasta:
+                condicion &= Q(**{f"{campo}__date__lte": hasta})
+            filtro_fechas |= condicion
+        base = base.filter(filtro_fechas)
 
     tickets = (
         base.select_related(
@@ -1037,7 +1099,8 @@ def exportar_avanzado(request):
     if "resumen" in extras:
         con_sla = list(base.filter(sla_vence_en__isnull=False))
         _hoja_resumen_general(
-            wb, base, desde, hasta, con_sla, ETIQUETAS_FECHA[campo_fecha]
+            wb, base, desde, hasta, con_sla,
+            " / ".join(ETIQUETAS_FECHA[c] for c in campos_fecha),
         )
 
     salida = BytesIO()

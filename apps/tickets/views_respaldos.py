@@ -1,8 +1,8 @@
 import hmac
+import logging
 import shutil
 from datetime import datetime
 from pathlib import Path
-from datetime import datetime
 
 from decouple import config
 from django.conf import settings
@@ -19,6 +19,9 @@ from apps.actividad.models import Evento
 
 from . import respaldos
 from .management.commands import respaldar
+
+logger = logging.getLogger(__name__)
+
 TIPOS = respaldos.TIPOS
 NOMBRES = {
     "diarios": "Diarios",
@@ -98,30 +101,6 @@ def lista_respaldos(request):
 
     todos = respaldos.listar_todos(opciones["destino"])
     distintos = {ruta.name for _, _, ruta in todos}
-    resumen = {tipo: {"cantidad": 0, "bytes": 0} for tipo in TIPOS}
-    agrupados = {}
-    for tipo, fecha, ruta in todos:
-        tamano = ruta.stat().st_size
-        resumen[tipo]["cantidad"] += 1
-        resumen[tipo]["bytes"] += tamano
-        if tipo_sel and tipo != tipo_sel:
-            continue
-        if desde and not (desde <= fecha.date() <= fin):
-            continue
-        if q and q.lower() not in ruta.name.lower():
-            continue
-        item = agrupados.get(ruta.name)
-        if item is None:
-            item = {
-                "nombre": ruta.name,
-                "fecha": fecha,
-                "bytes": tamano,
-                "tamano": _tamano(tamano),
-                "tipos": [],
-            }
-            agrupados[ruta.name] = item
-        item["tipos"].append({"texto": TIPOS[tipo], "color": COLORES[tipo]})
-    items = list(agrupados.values())
 
     resumen = {tipo: {"cantidad": 0, "bytes": 0} for tipo in TIPOS}
     items = []
@@ -197,7 +176,6 @@ def lista_respaldos(request):
         "semanales": opciones["semanales"],
         "mensuales": opciones["mensuales"],
         "manuales": opciones["manuales"],
-        "pestanas": pestanas,
         "ultimo": ultimo,
         "ultimo_ts": ultimo_ts,
         "ahora_ts": ahora_ts,
@@ -297,7 +275,7 @@ def restaurar_respaldo(request, nombre):
             detalle=f"Se restauró el respaldo {ruta.name}.",
         )
     except Exception:
-        pass
+        logger.exception("No se pudo registrar el evento de restauración.")
 
     messages.success(
         request,

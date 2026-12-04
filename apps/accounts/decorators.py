@@ -3,35 +3,20 @@ from functools import wraps
 from django.core.exceptions import PermissionDenied
 from django.contrib.auth.decorators import login_required
 
-def admin_required(view_func):
+def _requiere(propiedad):
+    def decorador(view_func):
+        @login_required
+        @wraps(view_func)
+        def _wrapped(request, *args, **kwargs):
+            if not getattr(request.user, propiedad):
+                raise PermissionDenied
+            return view_func(request, *args, **kwargs)
 
-    @login_required
-    @wraps(view_func)
-    def _wrapped(request, *args, **kwargs):
-        if not request.user.es_admin:
-            raise PermissionDenied
-        return view_func(request, *args, **kwargs)
+        return _wrapped
 
-    return _wrapped
+    return decorador
 
-def superadmin_required(view_func):
 
-    @login_required
-    @wraps(view_func)
-    def _wrapped(request, *args, **kwargs):
-        if not request.user.es_superadmin:
-            raise PermissionDenied
-        return view_func(request, *args, **kwargs)
-
-    return _wrapped
-
-def personal_required(view_func):
-
-    @login_required
-    @wraps(view_func)
-    def _wrapped(request, *args, **kwargs):
-        if not request.user.es_personal:
-            raise PermissionDenied
-        return view_func(request, *args, **kwargs)
-
-    return _wrapped
+admin_required = _requiere("es_admin")
+superadmin_required = _requiere("es_superadmin")
+personal_required = _requiere("es_personal")
