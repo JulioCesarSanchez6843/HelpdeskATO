@@ -1,9 +1,13 @@
+import sys
 from pathlib import Path
 from decouple import config, Csv
+from django.core.exceptions import ImproperlyConfigured
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
 SECRET_KEY = config("SECRET_KEY", default="dev-key-cambia-en-produccion")
+if SECRET_KEY == "dev-key-cambia-en-produccion":
+    raise ImproperlyConfigured("Define SECRET_KEY en el .env")
 DEBUG = config("DEBUG", default=False, cast=bool)
 ALLOWED_HOSTS = config("ALLOWED_HOSTS", default="localhost,127.0.0.1", cast=Csv())
 
@@ -105,6 +109,10 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 LOGIN_URL = "login"
 LOGIN_REDIRECT_URL = "inicio"
+SESSION_COOKIE_SECURE = config("COOKIES_SEGURAS", default=False, cast=bool)
+CSRF_COOKIE_SECURE = SESSION_COOKIE_SECURE
+SECURE_SSL_REDIRECT = config("FORZAR_HTTPS", default=False, cast=bool)
+SECURE_CONTENT_TYPE_NOSNIFF = True
 
 EMAIL_HOST = config("EMAIL_HOST", default="smtp.gmail.com")
 EMAIL_PORT = config("EMAIL_PORT", default=587, cast=int)
@@ -135,20 +143,34 @@ ACCESO_TOKEN_MAX_AGE = 60 * 60 * 24 * config("ACCESO_TOKEN_DIAS", default=2, cas
 
 CLAVE_PASSWORDS = config("CLAVE_PASSWORDS", default="")
 
+(BASE_DIR / "logs").mkdir(exist_ok=True)
+
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
     "formatters": {
-        "simple": {"format": "[%(levelname)s] %(name)s: %(message)s"},
+        "simple": {"format": "%(asctime)s [%(levelname)s] %(name)s: %(message)s"},
     },
     "handlers": {
         "console": {"class": "logging.StreamHandler", "formatter": "simple"},
+        "archivo": {
+            "class": "logging.handlers.RotatingFileHandler",
+            "filename": str(BASE_DIR / "logs" / "helpdesk.log"),
+            "maxBytes": 5 * 1024 * 1024,
+            "backupCount": 5,
+            "encoding": "utf-8",
+            "formatter": "simple",
+        },
     },
     "loggers": {
-        "apps": {"handlers": ["console"], "level": "INFO"},
+        "apps": {"handlers": ["console", "archivo"], "level": "INFO"},
+        "django": {"handlers": ["console", "archivo"], "level": "WARNING"},
     },
 }
 
 ADJUNTOS_MAX_ARCHIVOS = 5
 ADJUNTOS_MAX_MB = 10
 CORREOS_EN_SEGUNDO_PLANO = config("CORREOS_EN_SEGUNDO_PLANO", default=True, cast=bool)
+if "test" in sys.argv:
+    PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
+    CORREOS_EN_SEGUNDO_PLANO = False
