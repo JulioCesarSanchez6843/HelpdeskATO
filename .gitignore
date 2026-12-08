@@ -34,9 +34,5 @@ htmlcov/
 .DS_Store
 Thumbs.db
 
-media/
-
 respaldos/
-
-#gitignore 
-.gitignore
+*_original/

@@ -5,11 +5,13 @@ from django.core.exceptions import ImproperlyConfigured
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
-SECRET_KEY = config("SECRET_KEY", default="dev-key-cambia-en-produccion")
-if SECRET_KEY == "dev-key-cambia-en-produccion":
-    raise ImproperlyConfigured("Define SECRET_KEY en el .env")
+SECRET_KEY = config("SECRET_KEY", default="").strip()
+if len(SECRET_KEY) < 32:
+    raise ImproperlyConfigured("Define SECRET_KEY en el .env con al menos 32 caracteres")
 DEBUG = config("DEBUG", default=False, cast=bool)
 ALLOWED_HOSTS = config("ALLOWED_HOSTS", default="localhost,127.0.0.1", cast=Csv())
+if not DEBUG and "*" in ALLOWED_HOSTS:
+    raise ImproperlyConfigured("ALLOWED_HOSTS no puede contener * con DEBUG apagado")
 
 INSTALLED_APPS = [
     "django.contrib.admin",
@@ -69,6 +71,7 @@ DATABASES = {
         "PASSWORD": config("DB_PASSWORD", default=""),
         "HOST": config("DB_HOST", default="localhost"),
         "PORT": config("DB_PORT", default="5432"),
+        "OPTIONS": {"connect_timeout": 10},
     }
 }
 
@@ -109,10 +112,27 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 LOGIN_URL = "login"
 LOGIN_REDIRECT_URL = "inicio"
-SESSION_COOKIE_SECURE = config("COOKIES_SEGURAS", default=False, cast=bool)
-CSRF_COOKIE_SECURE = SESSION_COOKIE_SECURE
-SECURE_SSL_REDIRECT = config("FORZAR_HTTPS", default=False, cast=bool)
+COOKIES_SEGURAS = config("COOKIES_SEGURAS", default=False, cast=bool)
+FORZAR_HTTPS = config("FORZAR_HTTPS", default=False, cast=bool)
+if FORZAR_HTTPS and not COOKIES_SEGURAS:
+    raise ImproperlyConfigured("FORZAR_HTTPS requiere COOKIES_SEGURAS=True")
+
+SESSION_COOKIE_SECURE = COOKIES_SEGURAS
+CSRF_COOKIE_SECURE = COOKIES_SEGURAS
+SESSION_COOKIE_HTTPONLY = True
+CSRF_COOKIE_HTTPONLY = True
+SESSION_COOKIE_SAMESITE = "Lax"
+CSRF_COOKIE_SAMESITE = "Lax"
+SESSION_COOKIE_AGE = 60 * 60 * config("SESION_HORAS", default=12, cast=int)
+
+SECURE_SSL_REDIRECT = FORZAR_HTTPS
+SECURE_HSTS_SECONDS = config("HSTS_SEGUNDOS", default=2592000 if FORZAR_HTTPS else 0, cast=int)
+SECURE_HSTS_INCLUDE_SUBDOMAINS = False
+SECURE_HSTS_PRELOAD = False
 SECURE_CONTENT_TYPE_NOSNIFF = True
+SECURE_REFERRER_POLICY = "same-origin"
+SECURE_CROSS_ORIGIN_OPENER_POLICY = "same-origin"
+X_FRAME_OPTIONS = "DENY"
 CSRF_TRUSTED_ORIGINS = config("CSRF_TRUSTED_ORIGINS", default="", cast=Csv())
 
 EMAIL_HOST = config("EMAIL_HOST", default="smtp.gmail.com")
@@ -146,7 +166,8 @@ ACCESO_TOKEN_MAX_AGE = 60 * 60 * ACCESO_TOKEN_HORAS
 
 CLAVE_PASSWORDS = config("CLAVE_PASSWORDS", default="")
 
-(BASE_DIR / "logs").mkdir(exist_ok=True)
+LOG_DIR = Path(config("LOG_DIR", default="") or BASE_DIR / "logs")
+LOG_DIR.mkdir(parents=True, exist_ok=True)
 
 LOGGING = {
     "version": 1,
@@ -158,7 +179,15 @@ LOGGING = {
         "console": {"class": "logging.StreamHandler", "formatter": "simple"},
         "archivo": {
             "class": "logging.handlers.RotatingFileHandler",
-            "filename": str(BASE_DIR / "logs" / "helpdesk.log"),
+            "filename": str(LOG_DIR / "helpdesk.log"),
+            "maxBytes": 5 * 1024 * 1024,
+            "backupCount": 5,
+            "encoding": "utf-8",
+            "formatter": "simple",
+        },
+        "seguridad": {
+            "class": "logging.handlers.RotatingFileHandler",
+            "filename": str(LOG_DIR / "seguridad.log"),
             "maxBytes": 5 * 1024 * 1024,
             "backupCount": 5,
             "encoding": "utf-8",
@@ -166,8 +195,16 @@ LOGGING = {
         },
     },
     "loggers": {
-        "apps": {"handlers": ["console", "archivo"], "level": "INFO"},
+        "apps": {
+            "handlers": ["console", "archivo"],
+            "level": config("LOG_NIVEL", default="INFO"),
+        },
         "django": {"handlers": ["console", "archivo"], "level": "WARNING"},
+        "django.security": {
+            "handlers": ["console", "seguridad"],
+            "level": "WARNING",
+            "propagate": False,
+        },
     },
 }
 
