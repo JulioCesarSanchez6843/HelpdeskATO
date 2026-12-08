@@ -9,11 +9,10 @@ from apps.accounts.models import Usuario
 from apps.actividad.models import Evento
 from apps.actividad.registro import registrar as registrar_evento
 
-from . import emails, imagenes
+from . import acceso, emails, imagenes
 from .models import AdjuntoTicket, Comentario, Historial, Notificacion, Ticket
 
 _SAL_TOKEN = "tickets.confirmar-cierre"
-_SAL_PROCESO = "tickets.marcar-en-proceso"
 
 
 def _personal_activo(ticket):
@@ -65,11 +64,9 @@ def _url_confirmacion(ticket):
     )
     return settings.SITE_URL + reverse("confirmar_cierre", args=[token])
 
-
 def _url_en_proceso(ticket, admin):
-    token = signing.dumps({"t": ticket.pk, "a": admin.pk}, salt=_SAL_PROCESO)
+    token = acceso.crear_token(admin, ticket, acceso.EN_PROCESO)
     return settings.SITE_URL + reverse("marcar_en_proceso", args=[token])
-
 
 def _contexto(ticket, **extra):
     return {"ticket": ticket, "url_ticket": _url_ticket(ticket), **extra}
@@ -105,25 +102,21 @@ def ticket_desde_token(token):
 
 
 def ticket_y_admin_desde_token(token):
-    try:
-        datos = signing.loads(
-            token, salt=_SAL_PROCESO, max_age=settings.CIERRE_TOKEN_MAX_AGE
-        )
-    except signing.BadSignature:
+    registro = acceso.consultar(token, acceso.EN_PROCESO)
+    if registro is None:
         return None, None
 
     ticket = (
         Ticket.objects.select_related("creado_por", "area", "categoria")
-        .filter(pk=datos.get("t"))
+        .filter(pk=registro.ticket_id)
         .first()
     )
-    admin = Usuario.objects.filter(pk=datos.get("a"), activo=True).first()
-    if ticket is None or admin is None or not admin.es_personal:
+    admin = registro.usuario
+    if ticket is None or not admin.es_personal:
         return None, None
     if not admin.es_superadmin and admin.sucursal_id != ticket.sucursal_id:
         return None, None
     return ticket, admin
-
 
 def poner_en_proceso(ticket, admin):
     antes = snapshot(ticket)

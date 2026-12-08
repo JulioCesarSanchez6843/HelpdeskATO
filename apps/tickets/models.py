@@ -429,3 +429,27 @@ class EncuestaSatisfaccion(models.Model):
 
     def __str__(self):
         return f"Ticket #{self.ticket_id}: {self.calificacion}/5"
+
+class TokenAcceso(models.Model):
+    class Tipo(models.TextChoices):
+        ACCESO = "ACCESO", "Acceso directo"
+        EN_PROCESO = "EN_PROCESO", "Pasar a en proceso"
+
+    huella = models.CharField(max_length=64, unique=True)
+    tipo = models.CharField(max_length=12, choices=Tipo.choices)
+    usuario = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="+",
+    )
+    ticket = models.ForeignKey(
+        Ticket,
+        on_delete=models.CASCADE,
+        related_name="+",
+    )
+    creado_en = models.DateTimeField(auto_now_add=True)
+    vence_en = models.DateTimeField()
+    usado_en = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["vence_en"])]

@@ -20,9 +20,12 @@ def _horas_sla():
         for clave, horas in settings.SLA_HORAS.items()
     )
 
-
 def _dias_enlace():
-    return settings.ACCESO_TOKEN_MAX_AGE // 86400
+    return settings.CIERRE_TOKEN_MAX_AGE // 86400
+
+
+def _horas_acceso():
+    return settings.ACCESO_TOKEN_HORAS
 
 def _cierre_para_usuario():
     config = ConfiguracionSistema.actual()
@@ -95,7 +98,7 @@ def _notificaciones():
         "La campana de la barra superior muestra un número rojo cuando tienes avisos sin leer.",
         "Al abrir una notificación te lleva directo al ticket y se marca como leída.",
         "Dentro de la lista puedes marcar todas como leídas.",
-        f"Los enlaces de los correos entran directo al ticket y duran {_dias_enlace()} días.",
+        f"Los enlaces de los correos entran directo al ticket, duran hasta {_horas_acceso()} horas y solo se pueden usar una vez.",
         "En Ajustes puedes activar o desactivar los correos que recibes.",
     )
 

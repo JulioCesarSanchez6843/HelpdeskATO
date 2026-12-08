@@ -6,7 +6,7 @@ from django.core.management.base import BaseCommand
 from django.db import close_old_connections
 from django.utils import timezone
 
-from apps.tickets import cierre_automatico, emails, respaldos, sla
+from apps.tickets import acceso, cierre_automatico, emails, respaldos, sla
 from apps.tickets.management.commands import respaldar
 
 
@@ -45,6 +45,7 @@ class Command(BaseCommand):
             )
 
     def tarea_cierre(self):
+        acceso.limpiar()
         resultado = cierre_automatico.ejecutar()
         if not resultado["activo"]:
             return

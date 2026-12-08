@@ -113,6 +113,7 @@ SESSION_COOKIE_SECURE = config("COOKIES_SEGURAS", default=False, cast=bool)
 CSRF_COOKIE_SECURE = SESSION_COOKIE_SECURE
 SECURE_SSL_REDIRECT = config("FORZAR_HTTPS", default=False, cast=bool)
 SECURE_CONTENT_TYPE_NOSNIFF = True
+CSRF_TRUSTED_ORIGINS = config("CSRF_TRUSTED_ORIGINS", default="", cast=Csv())
 
 EMAIL_HOST = config("EMAIL_HOST", default="smtp.gmail.com")
 EMAIL_PORT = config("EMAIL_PORT", default=587, cast=int)
@@ -139,7 +140,9 @@ CIERRE_TOKEN_MAX_AGE = 60 * 60 * 24 * config("CIERRE_TOKEN_DIAS", default=7, cas
 REABRIR_TICKET_DIAS = config("REABRIR_TICKET_DIAS", default=7, cast=int)
 SLA_HORAS = {"CRITICA": 4, "ALTA": 8, "MEDIA": 24, "BAJA": 72}
 SLA_AVISO_PORCENTAJE = config("SLA_AVISO_PORCENTAJE", default=75, cast=int)
-ACCESO_TOKEN_MAX_AGE = 60 * 60 * 24 * config("ACCESO_TOKEN_DIAS", default=2, cast=int)
+ACCESO_TOKEN_HORAS = config("ACCESO_TOKEN_HORAS", default=24, cast=int)
+ACCESO_TOKEN_HORAS_ADMIN = config("ACCESO_TOKEN_HORAS_ADMIN", default=12, cast=int)
+ACCESO_TOKEN_MAX_AGE = 60 * 60 * ACCESO_TOKEN_HORAS
 
 CLAVE_PASSWORDS = config("CLAVE_PASSWORDS", default="")
 

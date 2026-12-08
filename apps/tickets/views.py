@@ -593,19 +593,36 @@ def confirmar_cierre(request, token):
 
     return render(request, "tickets/confirmar_cierre.html", {"ticket": ticket})
 
-
 def acceso_directo(request, token):
-    usuario, ticket_pk = acceso.datos_desde_token(token)
+    registro = acceso.consultar(token, acceso.ACCESO)
 
-    if usuario is None or ticket_pk is None:
-        messages.info(request, "El enlace venció. Inicia sesión para continuar.")
+    if registro is None:
+        messages.info(
+            request, "El enlace venció o ya se usó. Inicia sesión para continuar."
+        )
         return redirect("login")
 
-    if request.user.pk != usuario.pk:
-        login(request, usuario, backend="django.contrib.auth.backends.ModelBackend")
+    if request.user.is_authenticated and request.user.pk == registro.usuario_id:
+        return redirect("detalle_ticket", pk=registro.ticket_id)
 
-    return redirect("detalle_ticket", pk=ticket_pk)
+    if request.method == "POST":
+        if not acceso.consumir(token, acceso.ACCESO):
+            messages.info(
+                request, "El enlace venció o ya se usó. Inicia sesión para continuar."
+            )
+            return redirect("login")
+        login(
+            request,
+            registro.usuario,
+            backend="django.contrib.auth.backends.ModelBackend",
+        )
+        return redirect("detalle_ticket", pk=registro.ticket_id)
 
+    return render(
+        request,
+        "tickets/acceso_enlace.html",
+        {"ticket": registro.ticket, "usuario": registro.usuario},
+    )
 
 def marcar_en_proceso(request, token):
     ticket, admin = services.ticket_y_admin_desde_token(token)
@@ -617,9 +634,6 @@ def marcar_en_proceso(request, token):
             {"invalido": True},
             status=400,
         )
-
-    if request.user.pk != admin.pk:
-        login(request, admin, backend="django.contrib.auth.backends.ModelBackend")
 
     if ticket.estado != Ticket.Estado.ABIERTO:
         return render(
@@ -642,6 +656,15 @@ def marcar_en_proceso(request, token):
                 "tickets/en_proceso.html",
                 {**contexto, "error_prioridad": True},
             )
+        if not acceso.consumir(token, acceso.EN_PROCESO):
+            return render(
+                request,
+                "tickets/en_proceso.html",
+                {"invalido": True},
+                status=400,
+            )
+        if request.user.pk != admin.pk:
+            login(request, admin, backend="django.contrib.auth.backends.ModelBackend")
         with transaction.atomic():
             ticket = Ticket.objects.select_for_update().get(pk=ticket.pk)
             if ticket.estado == Ticket.Estado.ABIERTO:
