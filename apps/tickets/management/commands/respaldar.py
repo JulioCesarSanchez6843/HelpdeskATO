@@ -14,14 +14,13 @@ def opciones_por_defecto():
         "mensuales": config("BACKUP_MENSUALES", default=3, cast=int),
         "manuales": config("BACKUP_MANUALES", default=10, cast=int),
         "seguridad": config("BACKUP_SEGURIDAD", default=3, cast=int),
+        "dias_servidor": config("BACKUP_DIAS_SERVIDOR", default=180, cast=int),
+        "dias_copia": config("BACKUP_DIAS_COPIA", default=60, cast=int),
     }
 
 def ejecutar(destino, copia, pg_bin, diarios, semanales, mensuales, manuales=10, seguridad=3,
+             dias_servidor=180, dias_copia=60,
              incluir_env=False, origen="manual", tipo="manuales", extras=(), log=print):
-    rotacion = {
-        "diarios": diarios, "semanales": semanales, "mensuales": mensuales,
-        "manuales": manuales, "seguridad": seguridad,
-    }
     env_path = settings.BASE_DIR / ".env" if incluir_env else None
     archivo = respaldos.crear_respaldo(
         settings.DATABASES["default"], settings.MEDIA_ROOT, destino,
@@ -29,15 +28,15 @@ def ejecutar(destino, copia, pg_bin, diarios, semanales, mensuales, manuales=10,
     )
     for extra in extras:
         respaldos.duplicar(archivo, destino, extra)
-    respaldos.rotar(destino, log=log, **rotacion)
+    respaldos.rotar_por_edad(destino, dias_servidor, log=log)
 
     avisos = []
     if copia:
         try:
             for destino_tipo in (tipo, *extras):
-                respaldos.copiar_a_carpeta(archivo, copia, destino_tipo, log=log, **rotacion)
-            respaldos.sincronizar_copia(destino, copia, log=log)
-            respaldos.rotar(copia, log=log, **rotacion)
+                respaldos.copiar_a_carpeta(archivo, copia, destino_tipo, log=log)
+            respaldos.sincronizar_copia(destino, copia, dias_copia, log=log)
+            respaldos.rotar_por_edad(copia, dias_copia, log=log)
         except Exception as error:
             avisos.append(f"No se pudo copiar a {copia}: {error}")
     return archivo, avisos
@@ -62,6 +61,7 @@ class Command(BaseCommand):
                 o["destino"], o["copia"], o["pg_bin"],
                 o["diarios"], o["semanales"], o["mensuales"],
                 manuales=d["manuales"], seguridad=d["seguridad"],
+                dias_servidor=d["dias_servidor"], dias_copia=d["dias_copia"],
                 incluir_env=o["incluir_env"], log=self.stdout.write,
             )
         except respaldos.ErrorRespaldo as error:

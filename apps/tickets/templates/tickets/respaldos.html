@@ -296,7 +296,7 @@
                         <span class="text-muted">Ese mismo archivo se guarda también en las demás carpetas que toquen ese día.</span>
                     </dd>
                     <dt class="col-sm-4">Conservación</dt>
-                    <dd class="col-sm-8 mb-0">Diarios: {{ diarios }} días. Semanales: {{ semanales }} semanas. Mensuales: {{ mensuales }} meses. Manuales: últimos {{ manuales }}. Lo más viejose borra solo para no llenar el disco.</dd>
+                    <dd class="col-sm-8 mb-0">Carpeta principal: se elimina lo que tenga más de {{ dias_servidor }} días. Copia en otra carpeta: más de {{ dias_copia }} días, así que sácala a un disco externo antes de ese plazo. Siempre se conserva el respaldo más reciente.</dd>
                 </dl>
                 <p class="text-muted small mb-0 mt-3">Incluyen la base de datos y todos los archivos: manuales, fotos, adjuntos y logos.</p>
             </div>
@@ -319,7 +319,7 @@
                     <span class="text-muted small d-block" id="subtextoZona">o haz clic para elegirlo</span>
                     <input type="file" name="archivo" id="archivoRespaldo" accept=".zip" class="d-none" required>
                 </label>
-                <div class="form-text mt-2">Se verifica que esté completo y sin alterar. Subirlo no cambia nada hasta que lo restaures.</div>
+                <div class="form-text mt-2">Se verifica que esté completo y sin alterar. Al terminar te preguntará si solo lo agregas a la lista o lo restauras ahora.</div>
                 <div class="progress mt-3 d-none" style="height: 1.25rem;">
                     <div class="progress-bar" id="barraSubida" style="width: 0%;">0%</div>
                 </div>
@@ -356,6 +356,27 @@
         </form>
     </div>
 </div>
+
+{% if subido %}
+<div class="modal fade" id="modalSubido" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title"><i class="bi bi-check-circle me-2"></i>Respaldo subido</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body">
+                <p><strong>{{ subido }}</strong> se verificó y quedó en la lista (Manuales).</p>
+                <p class="mb-0">¿Qué quieres hacer con él?</p>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Solo dejarlo en la lista</button>
+                <button type="button" class="btn btn-danger" id="btnRestaurarSubido" data-nombre="{{ subido }}" data-url="{{ subido_restaurar_url }}">Restaurar ahora</button>
+            </div>
+        </div>
+    </div>
+</div>
+{% endif %}
 
 <script>
     (function () {
@@ -500,6 +521,19 @@
 
         {% if descarga_url %}
         window.location.href = "{{ descarga_url }}";
+        {% endif %}
+
+        {% if subido %}
+        var ventanaSubido = document.getElementById("modalSubido");
+        var instanciaSubido = bootstrap.Modal.getOrCreateInstance(ventanaSubido);
+        instanciaSubido.show();
+        document.getElementById("btnRestaurarSubido").addEventListener("click", function () {
+            var boton = this;
+            ventanaSubido.addEventListener("hidden.bs.modal", function () {
+                bootstrap.Modal.getOrCreateInstance(document.getElementById("modalRestaurar")).show(boton);
+            }, { once: true });
+            instanciaSubido.hide();
+        });
         {% endif %}
     });
 </script>

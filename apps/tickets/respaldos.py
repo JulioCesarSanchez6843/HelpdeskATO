@@ -252,11 +252,31 @@ def rotar(destino, diarios=7, semanales=4, mensuales=3, manuales=10, seguridad=3
             log(f"Respaldo viejo eliminado: {tipo}/{ruta.name}")
     return borrados
 
-def sincronizar_copia(destino, copia, log=print):
+def rotar_por_edad(destino, dias, log=print):
+    destino = Path(destino)
+    limite = date.today() - timedelta(days=dias)
+    candidatos = []
+    for tipo in (*TIPOS, "seguridad"):
+        candidatos.extend(listar(destino / tipo))
+    if not candidatos:
+        return []
+    conservar = max(candidatos, key=lambda c: c[0])[1].name
+    borrados = []
+    for fecha, ruta in candidatos:
+        if ruta.name != conservar and fecha.date() < limite:
+            ruta.unlink()
+            borrados.append(ruta)
+            log(f"Respaldo viejo eliminado: {ruta.parent.name}/{ruta.name}")
+    return borrados
+
+def sincronizar_copia(destino, copia, dias, log=print):
     destino = Path(destino)
     copia = Path(copia)
+    limite = date.today() - timedelta(days=dias)
     for tipo in ("diarios", "semanales", "mensuales"):
-        for _, ruta in listar(destino / tipo):
+        for fecha, ruta in listar(destino / tipo):
+            if fecha.date() < limite:
+                continue
             carpeta = copia / tipo
             carpeta.mkdir(parents=True, exist_ok=True)
             nuevo = carpeta / ruta.name
@@ -275,7 +295,7 @@ def leer_origen(ruta):
     except (zipfile.BadZipFile, KeyError, ValueError, OSError):
         return "desconocido"
 
-def copiar_a_carpeta(archivo, carpeta, tipo, log=print, **rotacion):
+def copiar_a_carpeta(archivo, carpeta, tipo, log=print):
     carpeta = Path(carpeta)
     sub = carpeta / tipo
     sub.mkdir(parents=True, exist_ok=True)

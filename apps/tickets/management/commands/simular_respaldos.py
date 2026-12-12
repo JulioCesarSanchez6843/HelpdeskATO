@@ -53,7 +53,7 @@ class Command(BaseCommand):
                     archivo.write_bytes(b"x")
                     for extra in tipos[1:]:
                         respaldos.duplicar(archivo, carpeta, extra)
-                borrados = respaldos.rotar(carpeta, log=lambda m: None, **rotacion)
+                borrados = respaldos.rotar_por_edad(carpeta, opciones["dias_servidor"], log=lambda m: None)
                 if tipos or borrados:
                     self.stdout.write(
                         f"{dia:%Y-%m-%d} {DIAS_SEMANA[dia.weekday()]}  "

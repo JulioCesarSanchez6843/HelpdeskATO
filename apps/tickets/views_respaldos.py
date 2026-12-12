@@ -140,12 +140,8 @@ def lista_respaldos(request):
     ultimo = todos[0][1] if todos else None
     ultimo_ts = int(ultimo.timestamp() * 1000) if ultimo else 0
     ahora_ts = int(datetime.now().timestamp() * 1000)
-    retenciones = {
-        "diarios": f"conserva {opciones['diarios']} días",
-        "semanales": f"conserva {opciones['semanales']} semanas",
-        "mensuales": f"conserva {opciones['mensuales']} meses",
-        "manuales": f"conserva los últimos {opciones['manuales']}",
-    }
+    retencion = f"se elimina a los {opciones['dias_servidor']} días"
+    retenciones = {tipo: retencion for tipo in TIPOS}
     tarjetas = [
         {
             "clave": tipo,
@@ -163,6 +159,9 @@ def lista_respaldos(request):
     except OSError:
         libre = "no disponible"
 
+    subido = request.session.pop("respaldo_subido", "")
+    subido_restaurar_url = reverse("restaurar_respaldo", args=[subido]) if subido else ""
+
     descarga = request.session.pop("descargar_respaldo", "")
     descarga_url = reverse("descargar_respaldo", args=[descarga]) if descarga else ""
 
@@ -176,6 +175,8 @@ def lista_respaldos(request):
         "semanales": opciones["semanales"],
         "mensuales": opciones["mensuales"],
         "manuales": opciones["manuales"],
+        "dias_servidor": opciones["dias_servidor"],
+        "dias_copia": opciones["dias_copia"],
         "ultimo": ultimo,
         "ultimo_ts": ultimo_ts,
         "ahora_ts": ahora_ts,
@@ -190,7 +191,8 @@ def lista_respaldos(request):
         "pestanas": pestanas,
         "espacio_total": _tamano(total_bytes),
         "espacio_libre": libre,
-        "descarga_url": descarga_url,
+        "subido": subido,
+        "subido_restaurar_url": subido_restaurar_url,
         "panel_activo": panel_activo,
         "hay_filtros": bool(q or panel_activo or tipo_sel),
     })
@@ -229,10 +231,8 @@ def subir_respaldo(request):
     except (respaldos.ErrorRespaldo, OSError) as error:
         messages.error(request, f"No se pudo subir el respaldo: {error}")
         return _volver(request)
-    messages.success(
-        request,
-        f"Respaldo {final.name} subido y verificado (Manuales). Ya puedes restaurarlo desde la lista.",
-    )
+    messages.success(request, f"Respaldo {final.name} subido y verificado (Manuales).")
+    request.session["respaldo_subido"] = final.name
     return _volver(request)
 
 @superadmin_required
