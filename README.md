@@ -10,7 +10,7 @@ Sistema web de tickets de soporte técnico desarrollado con Django 5 y PostgreSQ
 - Catálogos administrables: sucursales (con logotipo y colores), áreas, categorías y puestos.
 - Biblioteca de manuales con flujo de aprobación.
 - Reportes con exportación y registro de actividad.
-- Respaldos automáticos y manuales de la base de datos y de los archivos, con rotación diaria, semanal y mensual.
+- Respaldos automáticos y manuales de la base de datos y de los archivos, con copia verificada a un disco externo y un panel de control para super administradores.
 - Cuatro roles: Super administrador, Encargado, Becario y Usuario.
 
 ## Estructura
@@ -123,9 +123,9 @@ Referencia de todas las variables:
 | `LOG_DIR`, `LOG_NIVEL` | Carpeta de logs (por defecto `logs/`) y nivel de detalle (por defecto `INFO`) |
 | `MEDIA_ROOT` | Carpeta de archivos subidos (por defecto `media/`) |
 | `CLAVE_PASSWORDS` | Clave para cifrar contraseñas guardadas |
-| `BACKUP_DIR`, `BACKUP_COPIA_DIR`, `PG_BIN` | Destino de respaldos, copia secundaria y carpeta `bin` de PostgreSQL |
-| `BACKUP_ACTIVO`, `BACKUP_HORA` | Activa los respaldos automáticos y define la hora diaria |
-| `BACKUP_DIARIOS`, `BACKUP_SEMANALES`, `BACKUP_MENSUALES` | Cuántos respaldos conservar de cada tipo |
+| `BACKUP_DIR`, `PG_BIN` | Carpeta de respaldos del servidor y carpeta `bin` de PostgreSQL |
+| `BACKUP_COPIA_DIR` | Opcional. Ruta fija del disco externo; si se define, no se usa el marcador del disco |
+| `BACKUP_ACTIVO`, `BACKUP_HORA`, `BACKUP_DIAS_SERVIDOR` | Valores iniciales de la automatización (activado, hora y días en el servidor). Después se cambian desde el panel Respaldos |
 | `BACKUP_INCLUIR_ENV` | `True` agrega una copia del `.env` a cada respaldo (por defecto `False`) |
 | `BACKUP_TOKEN` | Token secreto de la API de respaldos. Vacío = API desactivada (ver [API de respaldos](#api-de-respaldos)) |
 | `BACKUP_MAX_SUBIDA_MB` | Tamaño máximo de un respaldo subido desde la web, en MB (por defecto 10240) |
@@ -161,7 +161,7 @@ Antes del primer uso, edita al inicio de cada archivo `HOST_IP` y `NOMBRE` con l
 
 1. Define las variables del modo elegido (puerto, cookies seguras, redirección, `SITE_URL` y orígenes CSRF).
 2. Ejecuta `migrate`, `createcachetable`, `collectstatic` y `crear_admin_inicial`. Este último no modifica un administrador que ya exista.
-3. Abre en una ventana minimizada `ejecutar_tareas`, que envía la cola de correos, cierra tickets vencidos, avisa los SLA y ejecuta los respaldos automáticos. Por eso no se ejecutan por separado `enviar_correos` ni `cerrar_tickets_vencidos`.
+3. Abre en una ventana minimizada `ejecutar_tareas`, que envía la cola de correos, cierra tickets vencidos, avisa los SLA, ejecuta los respaldos automáticos y los pasa al disco externo. Por eso no se ejecutan por separado `enviar_correos` ni `cerrar_tickets_vencidos`.
 4. Inicia el servidor con `python -m config.uvicorn_run`.
 
 Para detener el sistema, cierra el servidor con Ctrl + C y cierra también la ventana "Helpdesk tareas". Si arrancas otra vez sin cerrarla, quedan dos procesos de tareas.
@@ -295,7 +295,71 @@ Si usas un nombre distinto, cámbialo en el comando `mkcert` del paso 2, en `NOM
 
 ## Respaldos
 
-Los respaldos automáticos los ejecuta `ejecutar_tareas` a la hora indicada en `BACKUP_HORA`. También se pueden lanzar a mano o desde la web. Define `BACKUP_DIR` y `PG_BIN` en el `.env` para que funcionen.
+Los respaldos se crean solos todos los días. Todo se controla desde **Respaldos** en el menú (solo Super administrador). Define `BACKUP_DIR` y `PG_BIN` en el `.env` para que funcionen.
+
+### Cómo funcionan
+
+Hay dos lugares donde se guardan:
+
+| Lugar | Qué guarda | Cuánto dura |
+|---|---|---|
+| **Servidor** (`BACKUP_DIR`) | Los respaldos recientes, en las subcarpetas `diarios`, `semanales`, `mensuales` y `manuales` | Se borra lo que pase el plazo del panel (90 días por defecto) y ya esté verificado en el disco |
+| **Disco externo** | Una copia de todos los respaldos | Permanente: nunca se borra nada |
+
+El proceso es este:
+
+1. `ejecutar_tareas` crea el respaldo del día a la hora configurada (02:00 por defecto). Si falla, espera una hora antes de reintentar y avisa por correo a los Super administradores (máximo un correo al día).
+2. Cuando conectas el disco al servidor, el sistema lo detecta solo. Una vez al día copia lo que falte y comprueba cada copia con SHA-256.
+3. Solo después de comprobar la copia, borra del servidor lo que ya pasó el plazo. Siempre conserva el respaldo más reciente, y sin disco no borra nada.
+4. Si el disco lleva más de 7 días sin conectarse y hay respaldos pendientes, avisa por correo (máximo uno al día).
+
+### Panel de Respaldos
+
+La tarjeta **Automatización** permite cambiar, sin tocar el `.env`:
+
+| Ajuste | Función |
+|---|---|
+| Crear el respaldo automático cada día | Activa o desactiva los respaldos automáticos |
+| Hora del respaldo diario | Hora a partir de la cual se crea el respaldo del día |
+| Días que se conservan en el servidor | Plazo antes de borrar del servidor lo que ya está en el disco (mínimo 7) |
+| Pasar los respaldos al disco permanente | Activa o desactiva la copia al disco |
+
+Junto a los ajustes se ven el último respaldo, el último pase al disco, cuántos respaldos faltan por pasar y el último error. Los valores del `.env` (`BACKUP_ACTIVO`, `BACKUP_HORA`, `BACKUP_DIAS_SERVIDOR`) solo se usan la primera vez.
+
+### Disco externo
+
+#### Prepararlo (una sola vez)
+
+El sistema reconoce el disco por un archivo marcador (`.helpdesk_respaldos`) que guarda un identificador único, así que no importa qué letra le asigne Windows. Al prepararlo se crea la carpeta `respaldos/` y se **registra** su identificador: desde entonces solo se acepta ese disco. Si no hay ninguno registrado, se acepta cualquier disco con marcador, por eso conviene registrarlo.
+
+Con el disco conectado, hay dos formas:
+
+- **Desde la web:** en **Respaldos**, en la tarjeta **Disco permanente**, elige la unidad y pulsa **Preparar disco**. Solo funciona con el usuario maestro (superusuario) y abriendo el sistema desde el propio servidor. No muestra la unidad del sistema ni las unidades de red. Queda registrado en Actividad.
+- **Desde la consola:**
+
+```powershell
+python manage.py preparar_disco E
+```
+
+Si el disco ya tiene marcador, solo se registra. Para reemplazar el marcador por uno nuevo, agrega `--sobrescribir`.
+
+#### Qué muestra la tarjeta "Disco permanente"
+
+Todos los Super administradores ven si el disco está conectado, su unidad y nombre, el identificador (y si es el registrado), el espacio total, ocupado y libre, cuántos respaldos tiene, desde qué fecha tiene respaldos y cuál es el último.
+
+#### Pasar al disco a mano
+
+```powershell
+python manage.py pasar_a_disco
+```
+
+Fuerza el pase aunque ya se haya hecho hoy. El disco debe estar conectado.
+
+### Descargar varios respaldos
+
+La lista muestra cada archivo una sola vez, con sus etiquetas de tipo. Marca los que quieras (o la casilla de arriba para todos los que se ven) y pulsa **Descargar seleccionados**. Se descargan uno tras otro; la primera vez el navegador puede pedir permiso para descargar varios archivos.
+
+La lista solo incluye los respaldos que siguen en el servidor, no los que ya quedaron solo en el disco.
 
 ### Qué contiene un respaldo
 
@@ -306,7 +370,7 @@ Cada respaldo es un `.zip` llamado `helpdesk_AAAAMMDD_HHMMSS.zip` con:
 - `manifiesto.json`: fecha, origen y huella de verificación.
 - `env_respaldo.txt`: copia del `.env`, solo si `BACKUP_INCLUIR_ENV=True`.
 
-Se guardan en `BACKUP_DIR` (por defecto la carpeta `respaldos/` del proyecto), separados en las subcarpetas `diarios`, `semanales`, `mensuales` y `manuales`. Si defines `BACKUP_COPIA_DIR`, cada respaldo se copia también ahí.
+Se guardan en `BACKUP_DIR` (por defecto la carpeta `respaldos/` del proyecto), separados en las subcarpetas `diarios`, `semanales`, `mensuales` y `manuales`. El mismo archivo puede estar en varias subcarpetas, porque el primer respaldo del mes cuenta también como semanal y diario.
 
 ### Crear un respaldo
 
@@ -321,9 +385,7 @@ El respaldo se guarda en la subcarpeta `manuales`. Opciones disponibles:
 | Opción | Función |
 |---|---|
 | `--destino RUTA` | Carpeta donde se guarda (por defecto `BACKUP_DIR`) |
-| `--copia RUTA` | Carpeta de la copia secundaria (por defecto `BACKUP_COPIA_DIR`) |
 | `--pg-bin RUTA` | Carpeta `bin` de PostgreSQL (por defecto `PG_BIN`) |
-| `--diarios N`, `--semanales N`, `--mensuales N` | Cuántos respaldos conservar de cada tipo |
 | `--incluir-env` | Agrega una copia del `.env` al respaldo |
 
 ### Restaurar un respaldo
@@ -337,7 +399,7 @@ Restaurar **reemplaza todos los datos** de la base indicada en `DB_NAME`. Los ar
 3. Elige el respaldo en la lista y pulsa restaurar.
 4. Escribe `RESTAURAR` para confirmar.
 
-Al terminar, el sistema aplica las migraciones pendientes y te lleva al inicio de sesión. Entra con un usuario que exista en el respaldo, porque las sesiones también se restauran. La restauración queda registrada en la actividad.
+Al terminar, el sistema aplica las migraciones pendientes y te lleva al inicio de sesión. Se conserva el estado del disco y de los respaldos (disco registrado, fechas del último respaldo y del último pase, errores), pero los ajustes de Automatización (hora, días en el servidor e interruptores) vuelven a los del respaldo, así que revísalos. Entra con un usuario que exista en el respaldo, porque las sesiones también se restauran. La restauración queda registrada en la actividad.
 
 #### Desde la consola
 
@@ -430,6 +492,10 @@ Si el equipo que descarga no ha instalado el certificado raíz (ver [HTTPS](#htt
 | `Ya hay una restauración en curso` | Espera a que termine la anterior; el bloqueo se libera solo después de una hora |
 | El servidor no inicia en HTTPS y menciona `helpdesk.key` o `helpdesk.crt` | La ruta del certificado no existe en este servidor. Define `SSL_KEY` y `SSL_CERT` en `iniciar_https.bat` |
 | Contraseñas guardadas vacías tras restaurar | `CLAVE_PASSWORDS` es distinta a la del servidor original |
+| El panel dice que el disco está desconectado, pero sí está puesto | No tiene marcador o es distinto al registrado. Con el usuario maestro, desde el servidor, usa **Preparar disco** en la tarjeta del disco (o `preparar_disco`) |
+| Error 403 al preparar el disco | Solo se puede con el usuario maestro y abriendo el sistema desde el propio servidor |
+| `Pase al disco incompleto` en el último error | El disco dejó de responder o una copia no coincidió. Revisa el disco, vuelve a conectarlo y ejecuta `python manage.py pasar_a_disco` |
+| Un respaldo viejo no aparece en la lista | Ya se borró del servidor y solo está en el disco. Copia el `.zip` del disco y súbelo con el formulario de subida para restaurarlo |
 
 ## Autor
 
