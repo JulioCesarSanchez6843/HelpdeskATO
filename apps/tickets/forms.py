@@ -392,7 +392,7 @@ class ConfiguracionRespaldosForm(BootstrapFormMixin, forms.ModelForm):
         labels = {
             "respaldo_automatico_activo": "Crear el respaldo automático cada día",
             "dias_servidor": "Días que se conservan en el servidor",
-            "pasar_a_disco_activo": "Pasar los respaldos al disco permanente",
+            "pasar_a_disco_activo": "Pasar los respaldos al disco externo",
         }
         widgets = {
             "dias_servidor": forms.NumberInput(attrs={"min": 7, "max": 3650}),

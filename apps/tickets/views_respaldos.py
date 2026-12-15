@@ -1,7 +1,7 @@
 import hmac
 import logging
 import shutil
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import wraps
 from pathlib import Path
 
@@ -15,6 +15,7 @@ from django.http import FileResponse, Http404, JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.timesince import timesince
 from django.views.decorators.http import require_GET, require_POST
 
 from apps.accounts.decorators import maestro_required, superadmin_required
@@ -86,6 +87,52 @@ def solo_equipo_local(vista):
         return vista(request, *args, **kwargs)
 
     return envuelta
+
+def _estado_automatico(configuracion, ahora=None):
+    ahora = ahora or timezone.now()
+    ultimo = configuracion.ultimo_respaldo_en
+    fallo = configuracion.ultimo_fallo_respaldo_en
+    hora = configuracion.hora_respaldo.strftime("%H:%M")
+
+    if not configuracion.respaldo_automatico_activo:
+        return {
+            "variante": "inactivo",
+            "punto": "inactivo",
+            "icono": "bi-pause-circle-fill",
+            "titulo": "Respaldo automático desactivado",
+            "detalle": "No se están creando respaldos solos. Actívalo en la configuración para que se creen cada día.",
+        }
+    if fallo and (not ultimo or fallo > ultimo):
+        return {
+            "variante": "error",
+            "punto": "mal",
+            "icono": "bi-x-octagon-fill",
+            "titulo": "Falló el último respaldo automático",
+            "detalle": "El sistema lo reintenta cada hora. Revisa el detalle del error en esta misma pestaña.",
+        }
+    if not ultimo:
+        return {
+            "variante": "atencion",
+            "punto": "aviso",
+            "icono": "bi-hourglass-split",
+            "titulo": "Activado, esperando el primer respaldo",
+            "detalle": f"Se creará a partir de las {hora}. Si esa hora ya pasó, revisa que ejecutar_tareas esté corriendo en el servidor.",
+        }
+    if ahora - ultimo > timedelta(hours=26):
+        return {
+            "variante": "atencion",
+            "punto": "aviso",
+            "icono": "bi-exclamation-triangle-fill",
+            "titulo": "Activado, pero no se está ejecutando",
+            "detalle": f"El último respaldo automático fue hace {timesince(ultimo, ahora)}. Revisa que ejecutar_tareas esté corriendo en el servidor.",
+        }
+    return {
+        "variante": "ok",
+        "punto": "ok",
+        "icono": "bi-check-lg",
+        "titulo": "Funcionando",
+        "detalle": f"Se crea cada día a partir de las {hora}. El último respaldo automático fue hace {timesince(ultimo, ahora)}.",
+    }
 
 @superadmin_required
 def lista_respaldos(request):
@@ -217,6 +264,7 @@ def lista_respaldos(request):
         "hora": configuracion.hora_respaldo.strftime("%H:%M"),
         "automatico": configuracion.respaldo_automatico_activo,
         "configuracion": configuracion,
+        "estado_auto": _estado_automatico(configuracion),
         "form_automatizacion": ConfiguracionRespaldosForm(instance=configuracion),
         "disco": disco,
         "detalle_disco": detalle_disco,

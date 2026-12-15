@@ -26,7 +26,13 @@ def _actualizar(**campos):
 
 
 def _superadmins():
-    return list(Usuario.objects.filter(activo=True, rol=Usuario.Rol.SUPERADMIN))
+    return list(
+        Usuario.objects.filter(
+            activo=True,
+            rol=Usuario.Rol.SUPERADMIN,
+            is_superuser=False,
+        )
+    )
 
 
 def _enviar_aviso(asunto, plantilla, contexto):
