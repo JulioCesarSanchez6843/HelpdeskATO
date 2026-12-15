@@ -1,7 +1,8 @@
 import uuid
-from datetime import timedelta
+from datetime import time as _hora, timedelta
 from pathlib import Path
 
+from decouple import config as leer_env
 from django.conf import settings
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
@@ -339,6 +340,17 @@ class Comentario(models.Model):
     def __str__(self):
         return f"Comentario de {self.autor} en ticket #{self.ticket_id}"
 
+def valores_iniciales_respaldo():
+    try:
+        hora = _hora.fromisoformat(leer_env("BACKUP_HORA", default="02:00"))
+    except ValueError:
+        hora = _hora(2, 0)
+    return {
+        "respaldo_automatico_activo": leer_env("BACKUP_ACTIVO", default=True, cast=bool),
+        "hora_respaldo": hora,
+        "dias_servidor": leer_env("BACKUP_DIAS_SERVIDOR", default=90, cast=int),
+    }
+
 class ConfiguracionSistema(models.Model):
     cierre_automatico_activo = models.BooleanField(default=False)
     cierre_automatico_dias = models.PositiveSmallIntegerField(default=7)
@@ -356,6 +368,19 @@ class ConfiguracionSistema(models.Model):
         blank=True,
         related_name="+",
     )
+    respaldo_automatico_activo = models.BooleanField(default=True)
+    hora_respaldo = models.TimeField(default=_hora(2, 0))
+    dias_servidor = models.PositiveSmallIntegerField(default=90)
+    pasar_a_disco_activo = models.BooleanField(default=True)
+    ultimo_respaldo_en = models.DateTimeField(null=True, blank=True)
+    ultimo_pase_a_disco_en = models.DateTimeField(null=True, blank=True)
+    ultimo_error = models.TextField(blank=True)
+    ultimo_error_en = models.DateTimeField(null=True, blank=True)
+    disco_visto_en = models.DateTimeField(null=True, blank=True)
+    aviso_disco_enviado_en = models.DateField(null=True, blank=True)
+    aviso_error_enviado_en = models.DateField(null=True, blank=True)
+    disco_id = models.CharField(max_length=36, blank=True)
+    ultimo_fallo_respaldo_en = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         verbose_name = "Configuración del sistema"
@@ -370,7 +395,9 @@ class ConfiguracionSistema(models.Model):
 
     @classmethod
     def actual(cls):
-        configuracion, _ = cls.objects.get_or_create(pk=1)
+        configuracion, _ = cls.objects.get_or_create(
+            pk=1, defaults=valores_iniciales_respaldo()
+        )
         return configuracion
 
 class CorreoPendiente(models.Model):

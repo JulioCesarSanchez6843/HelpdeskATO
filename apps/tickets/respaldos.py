@@ -3,9 +3,12 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import tempfile
+import threading
 import time
+import uuid
 import zipfile
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta
@@ -19,6 +22,10 @@ TIPOS = {
     "mensuales": "Mensual",
     "manuales": "Manual",
 }
+
+MARCADOR = ".helpdesk_respaldos"
+CARPETA_EN_DISCO = "respaldos"
+ESPERA_DISCO = 3.0
 
 
 class ErrorRespaldo(Exception):
@@ -269,24 +276,6 @@ def rotar_por_edad(destino, dias, log=print):
             log(f"Respaldo viejo eliminado: {ruta.parent.name}/{ruta.name}")
     return borrados
 
-def sincronizar_copia(destino, copia, dias, log=print):
-    destino = Path(destino)
-    copia = Path(copia)
-    limite = date.today() - timedelta(days=dias)
-    for tipo in ("diarios", "semanales", "mensuales"):
-        for fecha, ruta in listar(destino / tipo):
-            if fecha.date() < limite:
-                continue
-            carpeta = copia / tipo
-            carpeta.mkdir(parents=True, exist_ok=True)
-            nuevo = carpeta / ruta.name
-            if nuevo.exists():
-                continue
-            temporal = carpeta / (ruta.name + ".parcial")
-            shutil.copy2(ruta, temporal)
-            temporal.replace(nuevo)
-            log(f"Copia pendiente guardada: {tipo}/{ruta.name}")
-
 def leer_origen(ruta):
     try:
         with zipfile.ZipFile(ruta) as z:
@@ -294,16 +283,6 @@ def leer_origen(ruta):
         return manifiesto.get("origen", "desconocido")
     except (zipfile.BadZipFile, KeyError, ValueError, OSError):
         return "desconocido"
-
-def copiar_a_carpeta(archivo, carpeta, tipo, log=print):
-    carpeta = Path(carpeta)
-    sub = carpeta / tipo
-    sub.mkdir(parents=True, exist_ok=True)
-    temporal = sub / (archivo.name + ".parcial")
-    shutil.copy2(archivo, temporal)
-    temporal.replace(sub / archivo.name)
-    log(f"Copia guardada en {sub}")
-    rotar(carpeta, log=log, **rotacion)
 
 def restaurar(archivo_zip, bd, media_root, pg_bin="", solo_bd=False, solo_media=False, log=print):
     pg_restore = _ejecutable("pg_restore", pg_bin)
@@ -400,3 +379,299 @@ def bloqueo_restauracion(destino):
         yield
     finally:
         candado.unlink(missing_ok=True)
+
+_en_revision = set()
+
+
+def unidades_candidatas(tipos=(2, 3, 4)):
+    if os.name != "nt":
+        return []
+    import ctypes
+
+    kernel = ctypes.windll.kernel32
+    mascara = kernel.GetLogicalDrives()
+    unidades = []
+    for posicion in range(26):
+        if mascara & (1 << posicion):
+            raiz = f"{chr(65 + posicion)}:\\"
+            if kernel.GetDriveTypeW(raiz) in tipos:
+                unidades.append(Path(raiz))
+    return unidades
+
+
+def _revisar_en_paralelo(raices, funcion, espera=ESPERA_DISCO):
+    resultados = {}
+    hilos = []
+
+    def correr(raiz):
+        try:
+            resultados[raiz] = funcion(raiz)
+        except Exception:
+            pass
+        finally:
+            _en_revision.discard(raiz)
+
+    for raiz in raices:
+        if raiz in _en_revision:
+            continue
+        _en_revision.add(raiz)
+        hilo = threading.Thread(target=correr, args=(raiz,), daemon=True)
+        hilo.start()
+        hilos.append(hilo)
+    limite = time.monotonic() + espera
+    for hilo in hilos:
+        hilo.join(max(0.0, limite - time.monotonic()))
+    return dict(resultados)
+
+def buscar_disco(raices=None, espera=ESPERA_DISCO, id_esperado=""):
+    raices = list(raices) if raices is not None else unidades_candidatas()
+    resultados = _revisar_en_paralelo(raices, leer_marcador, espera)
+    for raiz in raices:
+        marcador = resultados.get(raiz)
+        if marcador and (not id_esperado or str(marcador["id"]) == id_esperado):
+            return Path(raiz)
+    return None
+
+def disco_conectado(copia="", raices=None, id_esperado=""):
+    if copia:
+        ruta = Path(copia)
+        resultados = _revisar_en_paralelo([ruta], lambda r: r.is_dir())
+        return ruta if resultados.get(ruta) else None
+    return buscar_disco(raices, id_esperado=id_esperado)
+
+def carpeta_en_disco(copia="", raices=None, id_esperado=""):
+    raiz = disco_conectado(copia, raices, id_esperado)
+    if raiz is None:
+        return None
+    return raiz if copia else raiz / CARPETA_EN_DISCO
+
+
+def _esta_en_disco(ruta, carpeta, tipo):
+    if not carpeta:
+        return False
+    en_disco = Path(carpeta) / tipo / ruta.name
+    try:
+        return en_disco.is_file() and en_disco.stat().st_size == ruta.stat().st_size
+    except OSError:
+        return False
+
+
+def _faltantes(destino, carpeta):
+    destino = Path(destino)
+    for tipo in TIPOS:
+        for fecha, ruta in listar(destino / tipo):
+            if not _esta_en_disco(ruta, carpeta, tipo):
+                yield tipo, fecha, ruta
+
+
+def pendientes_a_disco(destino, carpeta):
+    unicos = {}
+    for _, fecha, ruta in _faltantes(destino, carpeta):
+        unicos.setdefault(ruta.name, (fecha, ruta))
+    return sorted(unicos.values(), key=lambda par: par[0])
+
+
+def estado_disco(destino, copia="", ahora=None, raices=None, id_esperado=""):
+    ahora = ahora or datetime.now()
+    carpeta = carpeta_en_disco(copia, raices, id_esperado)
+    pendientes = pendientes_a_disco(destino, carpeta)
+    mas_viejo = pendientes[0][0] if pendientes else None
+    return {
+        "conectado": carpeta is not None,
+        "carpeta": carpeta,
+        "cantidad": len(pendientes),
+        "mas_viejo": mas_viejo,
+        "dias_mas_viejo": (ahora - mas_viejo).days if mas_viejo else 0,
+    }
+
+def leer_marcador(raiz):
+    try:
+        datos = json.loads((Path(raiz) / MARCADOR).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if isinstance(datos, dict) and datos.get("id"):
+        return datos
+    return None
+
+
+def crear_marcador(raiz, sobrescribir=False):
+    raiz = Path(raiz)
+    if not raiz.is_dir():
+        raise ErrorRespaldo(f"No existe la unidad o carpeta {raiz}.")
+    existente = leer_marcador(raiz)
+    if (raiz / MARCADOR).exists() and not sobrescribir:
+        identificador = existente["id"] if existente else "ilegible"
+        raise ErrorRespaldo(
+            f"{raiz} ya tiene un marcador (id {identificador}). "
+            "Usa --sobrescribir si de verdad quieres reemplazarlo."
+        )
+    datos = {
+        "id": str(uuid.uuid4()),
+        "preparado_en": datetime.now().isoformat(timespec="seconds"),
+    }
+    (raiz / MARCADOR).write_text(json.dumps(datos, indent=2), encoding="utf-8")
+    for tipo in TIPOS:
+        (raiz / CARPETA_EN_DISCO / tipo).mkdir(parents=True, exist_ok=True)
+    return datos
+
+def _responde(carpeta):
+    try:
+        return Path(carpeta).is_dir()
+    except OSError:
+        return False
+
+
+def _copiar_verificado(origen, final):
+    final.parent.mkdir(parents=True, exist_ok=True)
+    parcial = final.with_name(final.name + ".parcial")
+    huella = hashlib.sha256()
+    try:
+        with open(origen, "rb") as entrada, open(parcial, "wb") as salida:
+            for bloque in iter(lambda: entrada.read(1024 * 1024), b""):
+                huella.update(bloque)
+                salida.write(bloque)
+            salida.flush()
+            os.fsync(salida.fileno())
+        if _sha256(parcial) != huella.hexdigest():
+            raise ErrorRespaldo(f"La copia de {origen.name} no coincide con el original.")
+        parcial.replace(final)
+    finally:
+        try:
+            parcial.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def pasar_a_disco(destino, carpeta, dias_servidor, log=print, ahora=None):
+    ahora = ahora or datetime.now()
+    resultado = {"copiados": 0, "borrados": 0, "errores": [], "completo": False}
+    if carpeta is None:
+        resultado["errores"].append("El disco no está conectado.")
+        return resultado
+    destino = Path(destino)
+    carpeta = Path(carpeta)
+
+    for tipo, _, ruta in list(_faltantes(destino, carpeta)):
+        try:
+            _copiar_verificado(ruta, carpeta / tipo / ruta.name)
+            resultado["copiados"] += 1
+            log(f"Copiado al disco: {tipo}/{ruta.name}")
+        except (OSError, ErrorRespaldo) as error:
+            resultado["errores"].append(f"{tipo}/{ruta.name}: {error}")
+            if not _responde(carpeta):
+                resultado["errores"].append("El disco dejó de responder.")
+                break
+    if resultado["errores"]:
+        return resultado
+
+    candidatos = []
+    for tipo in TIPOS:
+        candidatos.extend((tipo, fecha, ruta) for fecha, ruta in listar(destino / tipo))
+    if candidatos:
+        conservar = max(candidatos, key=lambda c: c[1])[2].name
+        limite = ahora.date() - timedelta(days=dias_servidor)
+        for tipo, fecha, ruta in candidatos:
+            if ruta.name == conservar or fecha.date() >= limite:
+                continue
+            en_disco = carpeta / tipo / ruta.name
+            try:
+                if not en_disco.is_file() or _sha256(en_disco) != _sha256(ruta):
+                    resultado["errores"].append(
+                        f"{tipo}/{ruta.name}: no se borró del servidor porque la copia del disco no coincide."
+                    )
+                    continue
+                ruta.unlink()
+                resultado["borrados"] += 1
+                log(f"Borrado del servidor (ya verificado en el disco): {tipo}/{ruta.name}")
+            except OSError as error:
+                resultado["errores"].append(f"{tipo}/{ruta.name}: {error}")
+
+    resultado["completo"] = not resultado["errores"]
+    return resultado
+
+def direcciones_locales():
+    direcciones = {"127.0.0.1", "::1"}
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None):
+            direcciones.add(str(info[4][0]).split("%")[0])
+    except OSError:
+        pass
+    return direcciones
+
+
+def es_peticion_local(request):
+    origen = request.META.get("REMOTE_ADDR", "").removeprefix("::ffff:")
+    return origen in direcciones_locales()
+
+
+def _nombre_volumen(raiz):
+    if os.name != "nt":
+        return ""
+    import ctypes
+
+    nombre = ctypes.create_unicode_buffer(261)
+    correcto = ctypes.windll.kernel32.GetVolumeInformationW(
+        str(raiz), nombre, len(nombre), None, None, None, None, 0
+    )
+    return nombre.value if correcto else ""
+
+
+def detalle_disco(carpeta):
+    carpeta = Path(carpeta)
+    raiz = carpeta.anchor or str(carpeta)
+    try:
+        uso = shutil.disk_usage(raiz)
+    except OSError:
+        return None
+    nombres = set()
+    fechas = []
+    bytes_respaldos = 0
+    for tipo in TIPOS:
+        for fecha, ruta in listar(carpeta / tipo):
+            nombres.add(ruta.name)
+            fechas.append(fecha)
+            try:
+                bytes_respaldos += ruta.stat().st_size
+            except OSError:
+                pass
+    marcador = leer_marcador(raiz) or {}
+    try:
+        preparado = datetime.fromisoformat(marcador["preparado_en"])
+    except (KeyError, TypeError, ValueError):
+        preparado = None
+    return {
+        "unidad": raiz,
+        "volumen": _nombre_volumen(raiz),
+        "total": uso.total,
+        "usado": uso.used,
+        "libre": uso.free,
+        "porcentaje": round(uso.used * 100 / uso.total) if uso.total else 0,
+        "respaldos": len(nombres),
+        "bytes_respaldos": bytes_respaldos,
+        "desde": min(fechas) if fechas else None,
+        "ultimo": max(fechas) if fechas else None,
+        "id": str(marcador.get("id", "")),
+        "preparado_en": preparado,
+    }
+
+
+def unidades_preparables():
+    sistema = os.environ.get("SystemDrive", "C:").upper().rstrip("\\")
+    salida = []
+    for raiz in unidades_candidatas(tipos=(2, 3)):
+        if str(raiz).upper().rstrip("\\") == sistema:
+            continue
+        try:
+            uso = shutil.disk_usage(raiz)
+        except OSError:
+            continue
+        marcador = leer_marcador(raiz) or {}
+        salida.append({
+            "raiz": str(raiz),
+            "volumen": _nombre_volumen(raiz),
+            "total": uso.total,
+            "libre": uso.free,
+            "marcado": bool(marcador),
+            "id": str(marcador.get("id", "")),
+        })
+    return salida

@@ -185,6 +185,161 @@
     {% endfor %}
 </div>
 
+{% if disco.cantidad %}
+<div class="alert alert-warning d-flex align-items-start gap-2" role="alert">
+    <i class="bi bi-exclamation-triangle-fill mt-1"></i>
+    <div>
+        Hay {{ disco.cantidad }} respaldo{{ disco.cantidad|pluralize }} sin pasar al disco permanente;
+        el más viejo tiene {{ disco.dias_mas_viejo }} día{{ disco.dias_mas_viejo|pluralize }}.
+        {% if not disco.conectado %}El disco está desconectado.{% endif %}
+    </div>
+</div>
+{% endif %}
+
+<div class="card shadow-sm mb-3">
+    <div class="card-header bg-white d-flex justify-content-between align-items-center">
+        <span class="fw-semibold"><i class="bi bi-hdd me-2"></i>Disco permanente</span>
+        <span class="badge {% if disco.conectado %}bg-success{% else %}bg-danger{% endif %}">
+            {% if disco.conectado %}Conectado{% else %}Desconectado{% endif %}
+        </span>
+    </div>
+    <div class="card-body">
+        {% if detalle_disco %}
+        <div class="row g-4">
+            <div class="col-lg-6">
+                <dl class="row small mb-0">
+                    <dt class="col-sm-5">Unidad</dt>
+                    <dd class="col-sm-7"><code>{{ detalle_disco.unidad }}</code>{% if detalle_disco.volumen %} · {{ detalle_disco.volumen }}{% endif %}</dd>
+                    <dt class="col-sm-5">Identificador</dt>
+                    <dd class="col-sm-7">
+                        {% if detalle_disco.id %}
+                        <code>{{ detalle_disco.id|slice:":8" }}</code>
+                        {% if configuracion.disco_id == detalle_disco.id %}<span class="badge bg-success">registrado</span>{% else %}<span class="badge bg-warning text-dark">no registrado</span>{% endif %}
+                        {% else %}
+                        <span class="text-muted">Sin marcador</span>
+                        {% endif %}
+                    </dd>
+                    <dt class="col-sm-5">Preparado el</dt>
+                    <dd class="col-sm-7">{% if detalle_disco.preparado_en %}{{ detalle_disco.preparado_en|date:"d/m/Y H:i" }}{% else %}<span class="text-muted">Sin registro</span>{% endif %}</dd>
+                    <dt class="col-sm-5">Respaldos desde</dt>
+                    <dd class="col-sm-7">{% if detalle_disco.desde %}{{ detalle_disco.desde|date:"d/m/Y" }}{% else %}<span class="text-muted">Aún no tiene respaldos</span>{% endif %}</dd>
+                    <dt class="col-sm-5">Último en el disco</dt>
+                    <dd class="col-sm-7">{% if detalle_disco.ultimo %}{{ detalle_disco.ultimo|date:"d/m/Y H:i" }}{% else %}<span class="text-muted">Ninguno</span>{% endif %}</dd>
+                </dl>
+            </div>
+            <div class="col-lg-6">
+                <div class="d-flex justify-content-between small mb-1">
+                    <span>Ocupado {{ detalle_disco.usado }} de {{ detalle_disco.total }}</span>
+                    <span>{{ detalle_disco.porcentaje }}%</span>
+                </div>
+                <div class="progress mb-3" style="height: 8px;">
+                    <div class="progress-bar {% if detalle_disco.porcentaje >= 90 %}bg-danger{% elif detalle_disco.porcentaje >= 75 %}bg-warning{% else %}bg-success{% endif %}" style="width: {{ detalle_disco.porcentaje }}%"></div>
+                </div>
+                <dl class="row small mb-0">
+                    <dt class="col-sm-5">Libre</dt>
+                    <dd class="col-sm-7">{{ detalle_disco.libre }}</dd>
+                    <dt class="col-sm-5">Respaldos en el disco</dt>
+                    <dd class="col-sm-7">{{ detalle_disco.respaldos }}</dd>
+                    <dt class="col-sm-5">Ocupan los respaldos</dt>
+                    <dd class="col-sm-7">{{ detalle_disco.bytes_respaldos }}</dd>
+                </dl>
+            </div>
+        </div>
+        {% else %}
+        <p class="small mb-1">
+            El disco no está conectado.
+            {% if configuracion.disco_visto_en %}Se vio por última vez el {{ configuracion.disco_visto_en|date:"d/m/Y H:i" }}.{% else %}Todavía no se ha visto.{% endif %}
+        </p>
+        <p class="small text-muted mb-0">
+            {% if configuracion.disco_id %}Disco registrado: <code>{{ configuracion.disco_id|slice:":8" }}</code>{% else %}Aún no hay un disco registrado: se aceptará cualquier disco con marcador.{% endif %}
+        </p>
+        {% endif %}
+
+        <hr>
+        {% if puede_preparar %}
+        <form method="post" action="{% url 'preparar_disco' %}" class="row g-2 align-items-end" onsubmit="return confirm('Este disco quedará registrado como el disco de respaldos. ¿Continuar?');">
+            {% csrf_token %}
+            <div class="col-md-8">
+                <label for="unidadDisco" class="form-label small mb-1">Preparar o registrar un disco</label>
+                <select name="unidad" id="unidadDisco" class="form-select" required>
+                    <option value="">Elige una unidad...</option>
+                    {% for u in unidades_preparables %}
+                    <option value="{{ u.raiz }}">{{ u.raiz }}{% if u.volumen %} ({{ u.volumen }}){% endif %} · {{ u.total }} · libre {{ u.libre }}{% if u.marcado %} · ya tiene marcador{% endif %}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-md-4">
+                <button type="submit" class="btn btn-primary w-100">Preparar disco</button>
+            </div>
+            <div class="form-text">Si el disco ya tiene marcador solo se registra; si no, se le crea uno y se registra.</div>
+        </form>
+        {% else %}
+        <div class="form-text">Preparar o cambiar el disco solo se puede desde el propio servidor y con el usuario maestro.</div>
+        {% endif %}
+    </div>
+</div>
+
+<div class="card shadow-sm mb-3">
+    <div class="card-header bg-white d-flex justify-content-between align-items-center">
+        <span class="fw-semibold"><i class="bi bi-gear-wide-connected me-2"></i>Automatización</span>
+        <span class="badge {% if disco.conectado %}bg-success{% else %}bg-danger{% endif %}">
+            Disco {% if disco.conectado %}conectado{% else %}desconectado{% endif %}
+        </span>
+    </div>
+    <div class="card-body">
+        <div class="row g-4">
+            <div class="col-lg-6">
+                <form method="post" action="{% url 'guardar_automatizacion' %}">
+                    {% csrf_token %}
+                    <div class="form-check form-switch mb-3">
+                        {{ form_automatizacion.respaldo_automatico_activo }}
+                        <label class="form-check-label" for="{{ form_automatizacion.respaldo_automatico_activo.id_for_label }}">{{ form_automatizacion.respaldo_automatico_activo.label }}</label>
+                    </div>
+                    <div class="mb-3">
+                        <label for="{{ form_automatizacion.hora_respaldo.id_for_label }}" class="form-label">{{ form_automatizacion.hora_respaldo.label }}</label>
+                        {{ form_automatizacion.hora_respaldo }}
+                    </div>
+                    <div class="mb-3">
+                        <label for="{{ form_automatizacion.dias_servidor.id_for_label }}" class="form-label">{{ form_automatizacion.dias_servidor.label }}</label>
+                        {{ form_automatizacion.dias_servidor }}
+                    </div>
+                    <div class="form-check form-switch mb-3">
+                        {{ form_automatizacion.pasar_a_disco_activo }}
+                        <label class="form-check-label" for="{{ form_automatizacion.pasar_a_disco_activo.id_for_label }}">{{ form_automatizacion.pasar_a_disco_activo.label }}</label>
+                    </div>
+                    <button type="submit" class="btn btn-primary">Guardar</button>
+                    <div class="form-text mt-2">El disco se detecta solo por su marcador (<code>python manage.py preparar_disco E:</code>). Una ruta fija en <code>BACKUP_COPIA_DIR</code> del .env es opcional.</div>
+                </form>
+            </div>
+            <div class="col-lg-6">
+                <dl class="row small mb-0">
+                    <dt class="col-sm-5">Disco</dt>
+                    <dd class="col-sm-7">{% if disco.conectado %}Conectado en <code>{{ disco.carpeta }}</code>{% else %}Desconectado{% endif %}</dd>
+                    <dt class="col-sm-5">Disco visto por última vez</dt>
+                    <dd class="col-sm-7">{% if configuracion.disco_visto_en %}{{ configuracion.disco_visto_en|date:"d/m/Y H:i" }}{% else %}<span class="text-muted">Nunca</span>{% endif %}</dd>
+                    <dt class="col-sm-5">Último respaldo</dt>
+                    <dd class="col-sm-7">{% if configuracion.ultimo_respaldo_en %}{{ configuracion.ultimo_respaldo_en|date:"d/m/Y H:i" }}{% else %}<span class="text-muted">Sin registro</span>{% endif %}</dd>
+                    <dt class="col-sm-5">Último pase al disco</dt>
+                    <dd class="col-sm-7">{% if configuracion.ultimo_pase_a_disco_en %}{{ configuracion.ultimo_pase_a_disco_en|date:"d/m/Y H:i" }}{% else %}<span class="text-muted">Sin registro</span>{% endif %}</dd>
+                    <dt class="col-sm-5">Sin pasar al disco</dt>
+                    <dd class="col-sm-7">{{ disco.cantidad }}{% if disco.cantidad %} · el más viejo tiene {{ disco.dias_mas_viejo }} día{{ disco.dias_mas_viejo|pluralize }}{% endif %}</dd>
+                    <dt class="col-sm-5">Último error</dt>
+                    <dd class="col-sm-7">
+                        {% if configuracion.ultimo_error %}
+                        <span class="text-danger text-break">{{ configuracion.ultimo_error }}</span>
+                        <div class="text-muted">{{ configuracion.ultimo_error_en|date:"d/m/Y H:i" }}</div>
+                        {% else %}
+                        <span class="text-muted">Sin errores</span>
+                        {% endif %}
+                    </dd>
+                    <dt class="col-sm-5">Última modificación</dt>
+                    <dd class="col-sm-7 mb-0">{% if configuracion.actualizado_en %}{{ configuracion.actualizado_en|date:"d/m/Y H:i" }} por {{ configuracion.actualizado_por.nombre|default:"—" }}{% else %}<span class="text-muted">Sin cambios</span>{% endif %}</dd>
+                </dl>
+            </div>
+        </div>
+    </div>
+</div>
+
 <form method="get" class="buscador">
     <input type="hidden" name="tipo" value="{{ tipo_sel }}">
     <div class="buscador-fila">
@@ -227,15 +382,21 @@
 </form>
 
 <div class="card shadow-sm">
-    <div class="card-header bg-white d-flex flex-wrap justify-content-between gap-2">
+    <div class="card-header bg-white d-flex flex-wrap justify-content-between align-items-center gap-2">
         <span>{{ respaldos|length }} de {{ total }} respaldo{{ total|pluralize }}</span>
         <span class="text-muted small">Ocupan {{ espacio_total }} · Libre en el disco: {{ espacio_libre }}</span>
+        {% if respaldos %}
+        <button type="button" class="btn btn-sm btn-success" id="btnDescargarSel" disabled>
+            <i class="bi bi-download me-1"></i>Descargar seleccionados (<span id="contadorSel">0</span> · <span id="tamanoSel">0 MB</span>)
+        </button>
+        {% endif %}
     </div>
     {% if respaldos %}
     <div class="table-responsive">
         <table class="table table-hover align-middle mb-0">
             <thead>
                 <tr>
+                    <th style="width: 2.5rem;"><input type="checkbox" class="form-check-input" id="selTodos" aria-label="Seleccionar todos"></th>
                     <th>Archivo</th>
                     <th>Fecha</th>
                     <th>Tipo</th>
@@ -246,6 +407,7 @@
             <tbody>
                 {% for r in respaldos %}
                 <tr>
+                    <td><input type="checkbox" class="form-check-input sel-respaldo" value="{% url 'descargar_respaldo' r.nombre %}" data-bytes="{{ r.bytes }}" aria-label="Seleccionar {{ r.nombre }}"></td>
                     <td>{{ r.nombre }}</td>
                     <td>{{ r.fecha|date:"d/m/Y H:i" }}<div class="text-muted small">hace {{ r.fecha|timesince }}</div></td>
                     <td>{% for t in r.tipos %}<span class="badge {{ t.color }} me-1">{{ t.texto }}</span>{% endfor %}</td>
@@ -283,8 +445,8 @@
                 <dl class="row small mb-0">
                     <dt class="col-sm-4">Carpeta principal</dt>
                     <dd class="col-sm-8"><code class="text-break">{{ carpeta }}</code></dd>
-                    <dt class="col-sm-4">Copia en otra carpeta</dt>
-                    <dd class="col-sm-8">{% if copia %}<code class="text-break">{{ copia }}</code>{% else %}<span class="text-muted">No configurada</span>{% endif %}</dd>
+                    <dt class="col-sm-4">Disco permanente</dt>
+                    <dd class="col-sm-8">{% if disco.conectado %}<code class="text-break">{{ disco.carpeta }}</code>{% else %}<span class="text-muted">Desconectado</span>{% endif %}</dd>
                     <dt class="col-sm-4">Respaldo automático</dt>
                     <dd class="col-sm-8">{% if automatico %}Una vez al día a partir de las {{ hora }}, con la hora del servidor (requiere que <code>ejecutar_tareas</code> esté corriendo){% else %}<span class="text-muted">Desactivado</span>{% endif %}</dd>
                     <dt class="col-sm-4">Tipos</dt>
@@ -296,7 +458,7 @@
                         <span class="text-muted">Ese mismo archivo se guarda también en las demás carpetas que toquen ese día.</span>
                     </dd>
                     <dt class="col-sm-4">Conservación</dt>
-                    <dd class="col-sm-8 mb-0">Carpeta principal: se elimina lo que tenga más de {{ dias_servidor }} días. Copia en otra carpeta: más de {{ dias_copia }} días, así que sácala a un disco externo antes de ese plazo. Siempre se conserva el respaldo más reciente.</dd>
+                    <dd class="col-sm-8 mb-0">Servidor: se elimina lo que tenga más de {{ dias_servidor }} días y ya esté verificado en el disco; sin disco no se borra nada. Disco permanente: no se rota. Siempre se conserva el respaldo más reciente.</dd>
                 </dl>
                 <p class="text-muted small mb-0 mt-3">Incluyen la base de datos y todos los archivos: manuales, fotos, adjuntos y logos.</p>
             </div>
@@ -377,6 +539,64 @@
     </div>
 </div>
 {% endif %}
+
+<script>
+    (function () {
+        var todos = document.getElementById("selTodos");
+        var boton = document.getElementById("btnDescargarSel");
+        var contador = document.getElementById("contadorSel");
+        var tamano = document.getElementById("tamanoSel");
+        if (!todos || !boton) return;
+        var filas = Array.prototype.slice.call(document.querySelectorAll(".sel-respaldo"));
+
+        function formato(bytes) {
+            if (bytes >= 1073741824) return (bytes / 1073741824).toFixed(2) + " GB";
+            return (bytes / 1048576).toFixed(1) + " MB";
+        }
+
+        function marcados() {
+            return filas.filter(function (f) { return f.checked; });
+        }
+
+        function actualizar() {
+            var lista = marcados();
+            var bytes = lista.reduce(function (suma, f) { return suma + Number(f.getAttribute("data-bytes")); }, 0);
+            contador.textContent = lista.length;
+            tamano.textContent = formato(bytes);
+            boton.disabled = lista.length === 0;
+            todos.checked = lista.length > 0 && lista.length === filas.length;
+            todos.indeterminate = lista.length > 0 && lista.length < filas.length;
+        }
+
+        todos.addEventListener("change", function () {
+            filas.forEach(function (f) { f.checked = todos.checked; });
+            actualizar();
+        });
+
+        filas.forEach(function (f) { f.addEventListener("change", actualizar); });
+
+        boton.addEventListener("click", function () {
+            var lista = marcados();
+            if (lista.length > 1 && !confirm("Se descargarán " + lista.length + " respaldos, uno tras otro. El navegador puede pedir permiso para descargar varios archivos. ¿Continuar?")) {
+                return;
+            }
+            boton.disabled = true;
+            lista.forEach(function (f, i) {
+                setTimeout(function () {
+                    var enlace = document.createElement("a");
+                    enlace.href = f.value;
+                    enlace.download = "";
+                    document.body.appendChild(enlace);
+                    enlace.click();
+                    enlace.remove();
+                    if (i === lista.length - 1) actualizar();
+                }, i * 1500);
+            });
+        });
+
+        actualizar();
+    })();
+</script>
 
 <script>
     (function () {

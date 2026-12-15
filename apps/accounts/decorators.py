@@ -19,4 +19,5 @@ def _requiere(propiedad):
 
 admin_required = _requiere("es_admin")
 superadmin_required = _requiere("es_superadmin")
+maestro_required = _requiere("es_maestro")
 personal_required = _requiere("es_personal")

@@ -3,6 +3,7 @@ from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
 from apps.tickets import respaldos
+from apps.tickets.models import ConfiguracionSistema
 
 def opciones_por_defecto():
     return {
@@ -14,12 +15,12 @@ def opciones_por_defecto():
         "mensuales": config("BACKUP_MENSUALES", default=3, cast=int),
         "manuales": config("BACKUP_MANUALES", default=10, cast=int),
         "seguridad": config("BACKUP_SEGURIDAD", default=3, cast=int),
-        "dias_servidor": config("BACKUP_DIAS_SERVIDOR", default=180, cast=int),
+        "dias_servidor": ConfiguracionSistema.actual().dias_servidor,
         "dias_copia": config("BACKUP_DIAS_COPIA", default=60, cast=int),
     }
 
 def ejecutar(destino, copia, pg_bin, diarios, semanales, mensuales, manuales=10, seguridad=3,
-             dias_servidor=180, dias_copia=60,
+             dias_servidor=90, dias_copia=60,
              incluir_env=False, origen="manual", tipo="manuales", extras=(), log=print):
     env_path = settings.BASE_DIR / ".env" if incluir_env else None
     archivo = respaldos.crear_respaldo(
@@ -28,18 +29,7 @@ def ejecutar(destino, copia, pg_bin, diarios, semanales, mensuales, manuales=10,
     )
     for extra in extras:
         respaldos.duplicar(archivo, destino, extra)
-    respaldos.rotar_por_edad(destino, dias_servidor, log=log)
-
-    avisos = []
-    if copia:
-        try:
-            for destino_tipo in (tipo, *extras):
-                respaldos.copiar_a_carpeta(archivo, copia, destino_tipo, log=log)
-            respaldos.sincronizar_copia(destino, copia, dias_copia, log=log)
-            respaldos.rotar_por_edad(copia, dias_copia, log=log)
-        except Exception as error:
-            avisos.append(f"No se pudo copiar a {copia}: {error}")
-    return archivo, avisos
+    return archivo, []
 
 class Command(BaseCommand):
     help = "Respalda la base de datos y los archivos (manuales, fotos, adjuntos) en un .zip."

@@ -371,3 +371,35 @@ class ConfiguracionSistemaForm(BootstrapFormMixin, forms.ModelForm):
                     "Debe ser menor que los días para cerrar.",
                 )
         return datos
+
+
+
+class ConfiguracionRespaldosForm(BootstrapFormMixin, forms.ModelForm):
+    hora_respaldo = forms.TimeField(
+        label="Hora del respaldo diario",
+        input_formats=["%H:%M", "%H:%M:%S"],
+        widget=forms.TimeInput(format="%H:%M", attrs={"type": "time"}),
+    )
+
+    class Meta:
+        model = ConfiguracionSistema
+        fields = [
+            "respaldo_automatico_activo",
+            "hora_respaldo",
+            "dias_servidor",
+            "pasar_a_disco_activo",
+        ]
+        labels = {
+            "respaldo_automatico_activo": "Crear el respaldo automático cada día",
+            "dias_servidor": "Días que se conservan en el servidor",
+            "pasar_a_disco_activo": "Pasar los respaldos al disco permanente",
+        }
+        widgets = {
+            "dias_servidor": forms.NumberInput(attrs={"min": 7, "max": 3650}),
+        }
+
+    def clean_dias_servidor(self):
+        dias = self.cleaned_data["dias_servidor"]
+        if dias < 7 or dias > 3650:
+            raise forms.ValidationError("Debe estar entre 7 y 3650 días.")
+        return dias

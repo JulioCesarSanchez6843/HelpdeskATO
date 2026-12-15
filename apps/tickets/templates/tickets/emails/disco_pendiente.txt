@@ -1,0 +1,9 @@
+{% autoescape off %}Hola {{ destinatario.nombre }},
+
+El disco de respaldos lleva {{ dias }} días sin conectarse al servidor.
+
+Respaldos sin pasar al disco: {{ cantidad }}
+Antigüedad del más viejo: {{ dias_mas_viejo }} días
+
+Conecta el disco para que los respaldos pendientes se copien.
+{% endautoescape %}

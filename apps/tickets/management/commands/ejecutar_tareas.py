@@ -1,13 +1,10 @@
 import time
-from datetime import datetime
 
-from decouple import config
 from django.core.management.base import BaseCommand
 from django.db import close_old_connections
 from django.utils import timezone
 
-from apps.tickets import acceso, cierre_automatico, emails, respaldos, sla
-from apps.tickets.management.commands import respaldar
+from apps.tickets import acceso, automatizacion, cierre_automatico, emails, sla
 
 
 class Command(BaseCommand):
@@ -31,6 +28,13 @@ class Command(BaseCommand):
             type=int,
             default=300,
             help="Segundos entre revisiones de los SLA.",
+        )
+
+        parser.add_argument(
+            "--cada-disco",
+            type=int,
+            default=600,
+            help="Segundos entre revisiones del disco de respaldos.",
         )
 
     def marca(self):
@@ -66,32 +70,23 @@ class Command(BaseCommand):
         for error in resultado["errores"]:
             self.stderr.write(f"[{self.marca()}] {error}")
 
+    def escribir(self, mensaje):
+        self.stdout.write(f"[{self.marca()}] {mensaje}")
+
     def tarea_respaldo(self):
-        if not config("BACKUP_ACTIVO", default=True, cast=bool):
-            return
-        hora = config("BACKUP_HORA", default="02:00")
-        ahora = datetime.now()
-        if ahora.strftime("%H:%M") < hora:
-            return
-        opciones = respaldar.opciones_por_defecto()
-        tipos = respaldos.tipos_pendientes(opciones["destino"], ahora)
-        if not tipos:
-            return
-        archivo, avisos = respaldar.ejecutar(
-            **opciones,
-            incluir_env=config("BACKUP_INCLUIR_ENV", default=False, cast=bool),
-            origen="automatico",
-            tipo=tipos[0],
-            extras=tuple(tipos[1:]),
-            log=lambda m: self.stdout.write(f"[{self.marca()}] {m}"),
-        )
-        for aviso in avisos:
-            self.stderr.write(f"[{self.marca()}] {aviso}")
+        automatizacion.ciclo_respaldo(log=self.escribir)
+
+    def tarea_disco(self):
+        automatizacion.ciclo_disco(log=self.escribir)
+
+    def tarea_avisos(self):
+        automatizacion.ciclo_avisos(log=self.escribir)
 
     def handle(self, *args, **options):
         cada_correos = max(options["cada_correos"], 1)
         cada_cierre = max(options["cada_cierre"], 60)
         cada_sla = max(options["cada_sla"], 60)
+        cada_disco = max(options["cada_disco"], 30)
 
         self.stdout.write(
             f"[{self.marca()}] Tareas en marcha. Correos cada {cada_correos}s, "
@@ -103,6 +98,8 @@ class Command(BaseCommand):
         proxima_cierre = 0.0
         proxima_sla = 0.0
         proxima_respaldo = 0.0
+        proxima_disco = 0.0
+        proxima_avisos = 0.0
 
         try:
             while True:
@@ -136,6 +133,21 @@ class Command(BaseCommand):
                     except Exception as error:
                         self.stderr.write(f"[{self.marca()}] Error en respaldo: {error}")
                     proxima_respaldo = time.monotonic() + 600
+
+
+                if ahora >= proxima_disco:
+                    try:
+                        self.tarea_disco()
+                    except Exception as error:
+                        self.stderr.write(f"[{self.marca()}] Error en el disco: {error}")
+                    proxima_disco = time.monotonic() + cada_disco
+
+                if ahora >= proxima_avisos:
+                    try:
+                        self.tarea_avisos()
+                    except Exception as error:
+                        self.stderr.write(f"[{self.marca()}] Error en avisos: {error}")
+                    proxima_avisos = time.monotonic() + 3600
 
                 time.sleep(1) 
         except KeyboardInterrupt:

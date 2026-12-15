@@ -2,23 +2,29 @@ import hmac
 import logging
 import shutil
 from datetime import datetime
+from functools import wraps
 from pathlib import Path
 
 from decouple import config
 from django.conf import settings
 from django.contrib import messages
+from django.core.exceptions import PermissionDenied
 from django.core.management import call_command
 from django.db import connections
 from django.http import FileResponse, Http404, JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
+from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
 
-from apps.accounts.decorators import superadmin_required
+from apps.accounts.decorators import maestro_required, superadmin_required
 from apps.actividad.models import Evento
+from apps.actividad.registro import registrar as registrar_evento
 
 from . import respaldos
+from .forms import ConfiguracionRespaldosForm
 from .management.commands import respaldar
+from .models import ConfiguracionSistema
 
 logger = logging.getLogger(__name__)
 
@@ -72,10 +78,35 @@ def _token_valido(request):
     enviado = request.headers.get("Authorization", "").removeprefix("Bearer ").strip()
     return hmac.compare_digest(enviado, esperado)
 
+def solo_equipo_local(vista):
+    @wraps(vista)
+    def envuelta(request, *args, **kwargs):
+        if not respaldos.es_peticion_local(request):
+            raise PermissionDenied
+        return vista(request, *args, **kwargs)
+
+    return envuelta
+
 @superadmin_required
 def lista_respaldos(request):
     opciones = respaldar.opciones_por_defecto()
+    configuracion = ConfiguracionSistema.actual()
     Path(opciones["destino"]).mkdir(parents=True, exist_ok=True)
+    disco = respaldos.estado_disco(
+        opciones["destino"], opciones["copia"], id_esperado=configuracion.disco_id
+    )
+
+    detalle_disco = None
+    if disco["conectado"]:
+        detalle_disco = respaldos.detalle_disco(disco["carpeta"])
+        if detalle_disco:
+            for clave in ("total", "usado", "libre", "bytes_respaldos"):
+                detalle_disco[clave] = _tamano(detalle_disco[clave])
+    puede_preparar = request.user.es_maestro and respaldos.es_peticion_local(request)
+    unidades_preparables = respaldos.unidades_preparables() if puede_preparar else []
+    for unidad in unidades_preparables:
+        unidad["total"] = _tamano(unidad["total"])
+        unidad["libre"] = _tamano(unidad["libre"])
     q = request.GET.get("q", "").strip()
     desde = _fecha(request.GET.get("desde"))
     hasta = _fecha(request.GET.get("hasta"))
@@ -103,7 +134,7 @@ def lista_respaldos(request):
     distintos = {ruta.name for _, _, ruta in todos}
 
     resumen = {tipo: {"cantidad": 0, "bytes": 0} for tipo in TIPOS}
-    items = []
+    agrupados = {}
     for tipo, fecha, ruta in todos:
         tamano = ruta.stat().st_size
         resumen[tipo]["cantidad"] += 1
@@ -114,15 +145,17 @@ def lista_respaldos(request):
             continue
         if q and q.lower() not in ruta.name.lower():
             continue
-        items.append({
-            "nombre": ruta.name,
-            "fecha": fecha,
-            "bytes": tamano,
-            "tamano": _tamano(tamano),
-            "tipo": tipo,
-            "tipo_texto": TIPOS[tipo],
-            "color": COLORES[tipo],
-        })
+        item = agrupados.get(ruta.name)
+        if item is None:
+            item = agrupados[ruta.name] = {
+                "nombre": ruta.name,
+                "fecha": fecha,
+                "bytes": tamano,
+                "tamano": _tamano(tamano),
+                "tipos": [],
+            }
+        item["tipos"].append({"texto": TIPOS[tipo], "color": COLORES[tipo]})
+    items = list(agrupados.values())
 
     clave, inverso = ordenes[orden]
     items.sort(key=clave, reverse=inverso)
@@ -181,8 +214,14 @@ def lista_respaldos(request):
         "ultimo_ts": ultimo_ts,
         "ahora_ts": ahora_ts,
         "tarjetas": tarjetas,
-        "hora": config("BACKUP_HORA", default="02:00"),
-        "automatico": config("BACKUP_ACTIVO", default=True, cast=bool),
+        "hora": configuracion.hora_respaldo.strftime("%H:%M"),
+        "automatico": configuracion.respaldo_automatico_activo,
+        "configuracion": configuracion,
+        "form_automatizacion": ConfiguracionRespaldosForm(instance=configuracion),
+        "disco": disco,
+        "detalle_disco": detalle_disco,
+        "puede_preparar": puede_preparar,
+        "unidades_preparables": unidades_preparables,
         "q": q,
         "desde": desde.isoformat() if desde else "",
         "hasta": hasta.isoformat() if hasta else "",
@@ -196,6 +235,77 @@ def lista_respaldos(request):
         "panel_activo": panel_activo,
         "hay_filtros": bool(q or panel_activo or tipo_sel),
     })
+
+def _detalle_automatizacion(configuracion):
+    automatico = "activado" if configuracion.respaldo_automatico_activo else "desactivado"
+    disco = "activado" if configuracion.pasar_a_disco_activo else "desactivado"
+    return (
+        f"Respaldo automático {automatico} a las {configuracion.hora_respaldo:%H:%M}, "
+        f"{configuracion.dias_servidor} días en el servidor. Pasar al disco {disco}."
+    )
+
+
+@superadmin_required
+@require_POST
+def guardar_automatizacion(request):
+    form = ConfiguracionRespaldosForm(
+        request.POST, instance=ConfiguracionSistema.actual()
+    )
+    if not form.is_valid():
+        for errores in form.errors.values():
+            for error in errores:
+                messages.error(request, error)
+        return redirect("lista_respaldos")
+    if not form.has_changed():
+        messages.info(request, "No hubo cambios en la automatización.")
+        return redirect("lista_respaldos")
+    guardada = form.save(commit=False)
+    guardada.actualizado_en = timezone.now()
+    guardada.actualizado_por = request.user
+    guardada.save(update_fields=[
+        "respaldo_automatico_activo", "hora_respaldo", "dias_servidor",
+        "pasar_a_disco_activo", "actualizado_en", "actualizado_por",
+    ])
+    registrar_evento(
+        Evento.Tipo.CONFIG_CAMBIADA,
+        request.user,
+        detalle=_detalle_automatizacion(guardada),
+    )
+    messages.success(request, "Automatización de respaldos guardada.")
+    return redirect("lista_respaldos")
+
+@maestro_required
+@solo_equipo_local
+@require_POST
+def preparar_disco(request):
+    raiz = request.POST.get("unidad", "")
+    unidades = {u["raiz"]: u for u in respaldos.unidades_preparables()}
+    unidad = unidades.get(raiz)
+    if unidad is None:
+        messages.error(request, "Elige una unidad de la lista.")
+        return redirect("lista_respaldos")
+    try:
+        if unidad["marcado"]:
+            identificador = unidad["id"]
+            accion = "registrado"
+        else:
+            identificador = respaldos.crear_marcador(Path(raiz))["id"]
+            accion = "preparado y registrado"
+    except (respaldos.ErrorRespaldo, OSError) as error:
+        messages.error(request, f"No se pudo preparar el disco: {error}")
+        return redirect("lista_respaldos")
+    ConfiguracionSistema.actual()
+    ConfiguracionSistema.objects.filter(pk=1).update(disco_id=identificador)
+    registrar_evento(
+        Evento.Tipo.CONFIG_CAMBIADA,
+        request.user,
+        detalle=(
+            f"Disco de respaldos {accion}: unidad {raiz}, "
+            f"volumen '{unidad['volumen']}', id {identificador[:8]}."
+        ),
+    )
+    messages.success(request, f"Disco {raiz} {accion} como disco de respaldos.")
+    return redirect("lista_respaldos")
 
 @superadmin_required
 @require_POST

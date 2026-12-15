@@ -10,6 +10,10 @@ urlpatterns = [
 
     path("respaldos/crear/", views_respaldos.crear_respaldo, name="crear_respaldo"),
 
+    path("respaldos/automatizacion/", views_respaldos.guardar_automatizacion, name="guardar_automatizacion"),
+
+    path("respaldos/disco/preparar/", views_respaldos.preparar_disco, name="preparar_disco"),
+
     path("respaldos/subir/", views_respaldos.subir_respaldo, name="subir_respaldo"),
 
     path("respaldos/restaurar/<str:nombre>/", views_respaldos.restaurar_respaldo, name="restaurar_respaldo"),

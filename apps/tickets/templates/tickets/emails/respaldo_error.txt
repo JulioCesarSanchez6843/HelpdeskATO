@@ -1,0 +1,9 @@
+{% autoescape off %}Hola {{ destinatario.nombre }},
+
+Falló el respaldo automático del Helpdesk.
+
+Fecha: {{ fecha|date:"d/m/Y H:i" }}
+Detalle: {{ detalle }}
+
+Entra a la sección Respaldos para revisar el estado.
+{% endautoescape %}
